@@ -1,0 +1,107 @@
+<resources>
+    <string name="app_name">Görev İzleyici</string>
+
+    <!-- Navigation -->
+    <string name="nav_tasks">Görevler</string>
+    <string name="nav_system">Sistem</string>
+
+    <!-- Header & Status -->
+    <string name="live_monitoring">CANLI İZLEME</string>
+    <string name="paused_monitoring">DURAKLATILDI</string>
+    <string name="toggle_pause_desc">Canlı izlemeyi duraklat veya devam ettir</string>
+    <string name="refresh_now_desc">Şimdi yenile</string>
+
+    <!-- Telemetry Cards -->
+    <string name="cpu_usage_label">İŞLEMCİ (CPU)</string>
+    <string name="ram_usage_label">BELLEK (RAM)</string>
+    <string name="cpu_cores_format">%d Çekirdek</string>
+    <string name="ram_used_total_format">%1$.1f / %2$.1f GB</string>
+    <string name="ram_free_format">%.1f GB Boş</string>
+    <string name="low_memory_warning">Düşük Bellek Uyarısı</string>
+    <string name="source_proc_stat">Çekirdek Ölçümü</string>
+    <string name="source_freq_scale">Frekans Yükü</string>
+
+    <!-- Usage Access Banner -->
+    <string name="usage_access_title">Arka Plan Uygulama Erişimi Gerekli</string>
+    <string name="usage_access_desc">Diğer uygulamaların arka plan durumunu, ön plan servislerini ve aktiflik sürelerini gerçek zamanlı görmek için Kullanım Erişimi izni verin.</string>
+    <string name="usage_access_button">İzin Ver</string>
+
+    <!-- Search, Filter & Sort -->
+    <string name="search_apps_hint">Uygulama veya paket ara…</string>
+    <string name="clear_search_desc">Aramayı temizle</string>
+    <string name="filter_all">Tümü</string>
+    <string name="filter_active">Etkin</string>
+    <string name="filter_background">Arka Plan</string>
+    <string name="filter_system">Sistem</string>
+    <string name="sort_label">Sırala</string>
+    <string name="sort_cpu">CPU</string>
+    <string name="sort_ram">Bellek</string>
+    <string name="sort_activity">Son Aktivite</string>
+    <string name="sort_name">Ad</string>
+
+    <!-- Process List & States -->
+    <string name="state_foreground">Ön Plan</string>
+    <string name="state_fg_service">Arka Plan Servisi</string>
+    <string name="state_background">Arka Plan</string>
+    <string name="state_cached">Önbellek</string>
+    <string name="state_standby">Beklemede</string>
+    <string name="metric_sandbox_protected">Korumalı</string>
+    <string name="metric_sandbox_short">Sistem Korumalı</string>
+    <string name="pid_format">PID %d</string>
+    <string name="empty_list_title">Eşleşen uygulama bulunamadı</string>
+    <string name="empty_list_subtitle">Arama filtresini değiştirin veya Sistem uygulamalarını dahil edin.</string>
+    <string name="active_processes_count_format">%1$d Aktif / %2$d Listelenen</string>
+
+    <!-- App Detail Sheet -->
+    <string name="detail_close_desc">Detayları kapat</string>
+    <string name="detail_cpu_title">İşlemci Payı</string>
+    <string name="detail_ram_title">Bellek (PSS)</string>
+    <string name="detail_memory_breakdown">Bellek Dağılımı</string>
+    <string name="detail_native_pss">Yerel (Native)</string>
+    <string name="detail_dalvik_pss">Dalvik / ART</string>
+    <string name="detail_other_pss">Diğer</string>
+    <string name="detail_private_dirty">Özel Kirli (Private)</string>
+    <string name="detail_sandbox_note">Android 8+ güvenlik yalıtımı (SELinux) nedeniyle diğer uygulamaların doğrudan PID bellek ve çekirdek CPU sayaçları sistem tarafından gizlenir. Durum ve aktivite verileri Android Kullanım İstatistikleri API\'sinden gerçek zamanlı okunur.</string>
+    <string name="detail_standby_bucket">Bekleme Grubu</string>
+    <string name="detail_fg_time">Bugünkü Ön Plan Süresi</string>
+    <string name="detail_fgs_time">Arka Plan Servis Süresi</string>
+    <string name="detail_last_active">Son Etkinlik</string>
+    <string name="detail_version">Sürüm</string>
+    <string name="action_kill_bg">Arka Planı Sonlandır</string>
+    <string name="action_app_info">Sistem Bilgisi</string>
+    <string name="action_open_app">Aç</string>
+    <string name="msg_kill_requested">%s arka plan süreçleri sonlandırılmak üzere işaretlendi.</string>
+    <string name="msg_cannot_kill_self">Bu uygulama kendi sürecini sonlandıramaz.</string>
+    <string name="msg_open_failed">Uygulama başlatılamadı.</string>
+
+    <!-- System Screen -->
+    <string name="system_screen_title">Sistem Donanımı ve Ayarlar</string>
+    <string name="section_cpu_cores">CPU Çekirdek Frekansları</string>
+    <string name="section_memory_proc">Bellek Ayrıntıları (/proc/meminfo)</string>
+    <string name="section_device_thermal">Cihaz, Termal ve Pil</string>
+    <string name="section_sampling_settings">Örnekleme Hızı ve Görünüm</string>
+    <string name="sampling_interval_label">Güncelleme Sıklığı</string>
+    <string name="interval_fast">0.5 sn</string>
+    <string name="interval_normal">1 sn</string>
+    <string name="interval_balanced">2 sn</string>
+    <string name="interval_battery">5 sn</string>
+    <string name="show_system_apps_label">Sistem Uygulamalarını Göster</string>
+    <string name="show_system_apps_desc">Android sistem paketlerini görev listesine dahil et</string>
+    <string name="dark_theme_label">Tema Modu</string>
+    <string name="theme_system">Sistem</string>
+    <string name="theme_dark">Koyu</string>
+    <string name="theme_light">Açık</string>
+    <string name="core_label_format">Çekirdek %d</string>
+    <string name="freq_mhz_format">%d MHz</string>
+    <string name="freq_offline">Çevrimdışı</string>
+    <string name="mem_total">Toplam RAM</string>
+    <string name="mem_available">Kullanılabilir</string>
+    <string name="mem_free">Tamamen Boş</string>
+    <string name="mem_cached">Önbellek (Cached)</string>
+    <string name="mem_buffers">Tampon (Buffers)</string>
+    <string name="mem_swap">Takas (Swap)</string>
+    <string name="thermal_label">Termal Durum</string>
+    <string name="battery_label">Pil ve Sıcaklık</string>
+    <string name="uptime_label">Çalışma Süresi</string>
+    <string name="device_model_label">Cihaz / ABI</string>
+</resources>

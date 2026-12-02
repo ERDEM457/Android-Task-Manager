@@ -1,0 +1,6 @@
+{
+  "name": "Görev İzleyici",
+  "description": "Arka planda çalışan uygulamaları, gerçek zamanlı işlemci (CPU) ve bellek (RAM) kullanım oranlarını izleyen Android görev yöneticisi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
