@@ -518,16 +518,31 @@ class SystemMonitorRepository(private val context: Context) {
     }
 
     fun openUsageAccessSettings() {
-        val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+        val specificIntent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
             data = Uri.fromParts("package", context.packageName, null)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching { context.startActivity(intent) }.onFailure {
-            val fallback = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            runCatching { context.startActivity(fallback) }
+        val generalIntent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        val launchedSpecific = runCatching {
+            if (specificIntent.resolveActivity(packageManager) != null) {
+                context.startActivity(specificIntent)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+
+        if (!launchedSpecific) {
+            runCatching { context.startActivity(generalIntent) }.onFailure {
+                openOwnAppDetailsSettings()
+            }
+        }
+    }
+
+    fun openOwnAppDetailsSettings() {
+        openAppDetailsSettings(context.packageName)
     }
 
     fun openAppDetailsSettings(packageName: String) {

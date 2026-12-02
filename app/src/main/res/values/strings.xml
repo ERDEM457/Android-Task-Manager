@@ -24,7 +24,9 @@
     <!-- Usage Access Banner -->
     <string name="usage_access_title">Arka Plan Uygulama Erişimi Gerekli</string>
     <string name="usage_access_desc">Diğer uygulamaların arka plan durumunu, ön plan servislerini ve aktiflik sürelerini gerçek zamanlı görmek için Kullanım Erişimi izni verin.</string>
-    <string name="usage_access_button">İzin Ver</string>
+    <string name="usage_access_restricted_hint">Android 13+ cihazlarda APK yüklemelerinde anahtar kilitli görünebilir:\n1. \"Uygulama Bilgisi\"ne dokunun → sağ üst ⋮ menüsünden \"Kısıtlı ayarlara izin ver\"i seçin.\n2. Ardından \"Kullanım Erişimi\"nden Görev İzleyici\'yi açın.</string>
+    <string name="usage_access_step1_button">1. Uygulama Bilgisi</string>
+    <string name="usage_access_button">2. Kullanım Erişimi</string>
 
     <!-- Search, Filter & Sort -->
     <string name="search_apps_hint">Uygulama veya paket ara…</string>

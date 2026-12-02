@@ -151,6 +151,10 @@ class TaskManagerViewModel(application: Application) : AndroidViewModel(applicat
         repository.openUsageAccessSettings()
     }
 
+    fun openOwnAppDetailsSettings() {
+        repository.openOwnAppDetailsSettings()
+    }
+
     fun openAppDetails(packageName: String) {
         repository.openAppDetailsSettings(packageName)
     }

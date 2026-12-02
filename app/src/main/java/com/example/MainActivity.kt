@@ -219,6 +219,7 @@ fun TaskManagerApp(viewModel: TaskManagerViewModel) {
                                 onSelectFilter = viewModel::selectFilter,
                                 onSelectSort = viewModel::selectSort,
                                 onSelectProcess = viewModel::selectProcess,
+                                onOpenOwnAppDetails = viewModel::openOwnAppDetailsSettings,
                                 onGrantUsageAccess = viewModel::openUsageAccessSettings,
                             )
                         }

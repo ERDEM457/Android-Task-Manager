@@ -73,6 +73,7 @@ fun TasksScreen(
     onSelectFilter: (FilterOption) -> Unit,
     onSelectSort: (SortOption) -> Unit,
     onSelectProcess: (AppProcessInfo) -> Unit,
+    onOpenOwnAppDetails: () -> Unit,
     onGrantUsageAccess: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -163,6 +164,7 @@ fun TasksScreen(
                 item(key = "usage_access_banner") {
                     AnimatedVisibility(visible = !snapshot.hasUsageAccess) {
                         UsageAccessPromptCard(
+                            onOpenAppInfoClick = onOpenOwnAppDetails,
                             onGrantClick = onGrantUsageAccess,
                             modifier = Modifier.padding(top = 2.dp),
                         )
