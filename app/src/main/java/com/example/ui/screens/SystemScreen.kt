@@ -187,6 +187,10 @@ fun SystemScreen(
                                 label = stringResource(R.string.thermal_label),
                                 value = Formatters.thermalStatusLabel(dev.thermalStatusCode),
                             )
+                            SystemMetricRow(
+                                label = stringResource(R.string.bg_optimization_label),
+                                value = stringResource(R.string.bg_optimization_value),
+                            )
                         }
                     }
                 }

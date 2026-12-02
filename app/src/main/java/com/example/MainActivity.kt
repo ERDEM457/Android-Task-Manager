@@ -50,6 +50,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.model.ThemePreference
 import com.example.ui.TaskManagerViewModel
+import com.example.ui.components.FileLocationDialog
 import com.example.ui.components.ProcessDetailBottomSheet
 import com.example.ui.screens.SystemScreen
 import com.example.ui.screens.TasksScreen
@@ -96,15 +97,21 @@ fun TaskManagerApp(viewModel: TaskManagerViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Refresh immediately when returning from System Settings (e.g., Usage Access)
+    // Foreground-only telemetry: start on ON_START, completely stop polling and trim caches on ON_STOP
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshNow()
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.setForegroundActive(true)
+                Lifecycle.Event.ON_RESUME -> viewModel.refreshNow()
+                Lifecycle.Event.ON_STOP -> viewModel.setForegroundActive(false)
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            viewModel.setForegroundActive(false)
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     LaunchedEffect(uiState.snackbarMessage) {
@@ -245,8 +252,21 @@ fun TaskManagerApp(viewModel: TaskManagerViewModel) {
             nowMs = uiState.snapshot?.timestampMs ?: System.currentTimeMillis(),
             onDismiss = { viewModel.selectProcess(null) },
             onKillBackground = viewModel::killBackgroundProcess,
+            onOpenFileLocation = viewModel::openFileLocationInspector,
             onOpenAppInfo = viewModel::openAppDetails,
             onLaunchApp = viewModel::launchApp,
+            onCopyText = viewModel::copyToClipboard,
+        )
+    }
+
+    val fileLocationProcess = uiState.fileLocationProcess
+    if (fileLocationProcess != null) {
+        FileLocationDialog(
+            process = fileLocationProcess,
+            entries = uiState.fileLocationEntries,
+            onDismiss = viewModel::closeFileLocationInspector,
+            onCopyPath = viewModel::copyToClipboard,
+            onOpenFileManager = viewModel::openSystemFileManager,
         )
     }
 }

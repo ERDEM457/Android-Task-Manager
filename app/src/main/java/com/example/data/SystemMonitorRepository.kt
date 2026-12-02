@@ -32,8 +32,11 @@ import com.example.model.SystemSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.util.LruCache
+import com.example.model.PackageFileEntry
 import java.util.Calendar
-import java.util.concurrent.ConcurrentHashMap
 
 class SystemMonitorRepository(private val context: Context) {
 
@@ -45,7 +48,8 @@ class SystemMonitorRepository(private val context: Context) {
         context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private val packageManager = context.packageManager
 
-    private val appMetaCache = ConcurrentHashMap<String, CachedAppMeta>()
+    // Bounded LRU cache to minimize RAM footprint; trimmed on background
+    private val appMetaCache = LruCache<String, CachedAppMeta>(META_CACHE_CAPACITY)
     private val cpuHistory = ArrayDeque<Float>(HISTORY_LIMIT)
     private val ramHistory = ArrayDeque<Float>(HISTORY_LIMIT)
 
@@ -63,6 +67,10 @@ class SystemMonitorRepository(private val context: Context) {
         val versionName: String?,
         val isSystemApp: Boolean,
         val icon: Drawable?,
+        val sourceDir: String?,
+        val dataDir: String?,
+        val nativeLibDir: String?,
+        val apkSizeBytes: Long?,
     )
 
     fun hasUsageStatsPermission(): Boolean {
@@ -85,7 +93,15 @@ class SystemMonitorRepository(private val context: Context) {
     }
 
     fun getAppIcon(packageName: String): Drawable? {
-        return appMetaCache[packageName]?.icon ?: resolveAppMeta(packageName).icon
+        return appMetaCache.get(packageName)?.icon ?: resolveAppMeta(packageName).icon
+    }
+
+    fun trimCachesForBackground() {
+        appMetaCache.evictAll()
+        prevProcessTicks.clear()
+        prevSystemCpuSample = null
+        prevSelfCpuTimeMs = null
+        prevSampleWallMs = 0L
     }
 
     suspend fun collectSnapshot(): SystemSnapshot = withContext(Dispatchers.IO) {
@@ -453,6 +469,10 @@ class SystemMonitorRepository(private val context: Context) {
                 fgServiceTimeMs = fgServiceTime,
                 lastTimeUsedMs = lastUsed,
                 isSelfProcess = live?.isSelf == true || pkg == context.packageName,
+                sourceDir = meta.sourceDir,
+                dataDir = meta.dataDir,
+                nativeLibDir = meta.nativeLibDir,
+                apkSizeBytes = meta.apkSizeBytes,
             )
         }
     }
@@ -471,7 +491,7 @@ class SystemMonitorRepository(private val context: Context) {
     }
 
     private fun resolveAppMeta(packageName: String): CachedAppMeta {
-        appMetaCache[packageName]?.let { return it }
+        appMetaCache.get(packageName)?.let { return it }
 
         val meta = runCatching {
             val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -490,11 +510,19 @@ class SystemMonitorRepository(private val context: Context) {
             val icon = runCatching { packageManager.getApplicationIcon(appInfo) }.getOrNull()
             val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
                 (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+            val srcDir = appInfo.sourceDir
+            val apkSize = srcDir?.let { path ->
+                runCatching { File(path).takeIf { it.exists() }?.length() }.getOrNull()
+            }
             CachedAppMeta(
                 appName = label,
                 versionName = pkgInfo.versionName,
                 isSystemApp = isSystem,
                 icon = icon,
+                sourceDir = srcDir,
+                dataDir = appInfo.dataDir,
+                nativeLibDir = appInfo.nativeLibraryDir,
+                apkSizeBytes = apkSize,
             )
         }.getOrElse {
             CachedAppMeta(
@@ -502,10 +530,14 @@ class SystemMonitorRepository(private val context: Context) {
                 versionName = null,
                 isSystemApp = packageName.startsWith("com.android.") || packageName == "android",
                 icon = null,
+                sourceDir = null,
+                dataDir = null,
+                nativeLibDir = null,
+                apkSizeBytes = null,
             )
         }
 
-        appMetaCache[packageName] = meta
+        appMetaCache.put(packageName, meta)
         return meta
     }
 
@@ -609,7 +641,73 @@ class SystemMonitorRepository(private val context: Context) {
         var lastEventTimeMs: Long = 0L,
     )
 
+    fun listPackageFiles(sourceDir: String?): List<PackageFileEntry> {
+        if (sourceDir.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val apkFile = File(sourceDir)
+            val parentDir = apkFile.parentFile ?: return emptyList()
+            val children = parentDir.listFiles()
+            if (!children.isNullOrEmpty()) {
+                children.sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() })
+                    .map { child ->
+                        PackageFileEntry(
+                            name = child.name,
+                            path = child.absolutePath,
+                            sizeBytes = if (child.isDirectory) 0L else child.length(),
+                            isDirectory = child.isDirectory,
+                        )
+                    }
+            } else if (apkFile.exists()) {
+                listOf(
+                    PackageFileEntry(
+                        name = apkFile.name,
+                        path = apkFile.absolutePath,
+                        sizeBytes = apkFile.length(),
+                        isDirectory = false,
+                    ),
+                )
+            } else {
+                emptyList()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun openSystemFileManager(): Boolean {
+        val fileManagerPackages = listOf(
+            "com.google.android.documentsui",
+            "com.android.documentsui",
+            "com.sec.android.app.myfiles",
+            "com.mi.android.globalFileexplorer",
+            "com.coloros.filemanager",
+            "com.oneplus.filemanager",
+        )
+        for (pkg in fileManagerPackages) {
+            val intent = packageManager.getLaunchIntentForPackage(pkg)
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val started = runCatching {
+                    context.startActivity(intent)
+                    true
+                }.getOrDefault(false)
+                if (started) return true
+            }
+        }
+        return runCatching {
+            val storageIntent = Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(storageIntent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun copyToClipboard(label: String, text: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    }
+
     companion object {
         private const val HISTORY_LIMIT = 30
+        private const val META_CACHE_CAPACITY = 100
     }
 }

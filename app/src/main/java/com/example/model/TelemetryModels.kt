@@ -84,6 +84,13 @@ data class DeviceHealthMetrics(
     val thermalStatusCode: Int,
 )
 
+data class PackageFileEntry(
+    val name: String,
+    val path: String,
+    val sizeBytes: Long,
+    val isDirectory: Boolean,
+)
+
 data class AppProcessInfo(
     val packageName: String,
     val appName: String,
@@ -104,6 +111,10 @@ data class AppProcessInfo(
     val fgServiceTimeMs: Long,
     val lastTimeUsedMs: Long,
     val isSelfProcess: Boolean,
+    val sourceDir: String? = null,
+    val dataDir: String? = null,
+    val nativeLibDir: String? = null,
+    val apkSizeBytes: Long? = null,
 )
 
 data class SystemSnapshot(

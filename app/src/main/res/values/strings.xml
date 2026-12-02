@@ -69,12 +69,27 @@
     <string name="detail_fgs_time">Arka Plan Servis Süresi</string>
     <string name="detail_last_active">Son Etkinlik</string>
     <string name="detail_version">Sürüm</string>
-    <string name="action_kill_bg">Arka Planı Sonlandır</string>
-    <string name="action_app_info">Sistem Bilgisi</string>
-    <string name="action_open_app">Aç</string>
-    <string name="msg_kill_requested">%s arka plan süreçleri sonlandırılmak üzere işaretlendi.</string>
+    <string name="detail_apk_size">APK Boyutu</string>
+    <string name="action_kill_bg">Görevi Sonlandır</string>
+    <string name="action_open_file_location">Dosya Konumunu Aç</string>
+    <string name="action_app_info">Zorla Durdur / Sistem</string>
+    <string name="action_open_app">Uygulamayı Aç</string>
+    <string name="action_copy_desc">Kopyala</string>
+    <string name="msg_kill_requested">%s arka plan görevleri sonlandırıldı. Ön planda çalışmaya devam ediyorsa Zorla Durdur\'u kullanın.</string>
     <string name="msg_cannot_kill_self">Bu uygulama kendi sürecini sonlandıramaz.</string>
     <string name="msg_open_failed">Uygulama başlatılamadı.</string>
+    <string name="msg_copied_to_clipboard">Panoya kopyalandı.</string>
+    <string name="msg_file_manager_unavailable">Cihazda uyumlu dosya yöneticisi bulunamadı.</string>
+
+    <!-- File Location Dialog -->
+    <string name="file_location_title">Dosya Konumu ve Paket Dizinleri</string>
+    <string name="file_location_apk_path">APK Kurulum Yolu</string>
+    <string name="file_location_data_dir">Uygulama Veri Dizini</string>
+    <string name="file_location_native_dir">Yerel Kütüphane Dizini</string>
+    <string name="file_location_folder_files">Klasör İçeriği</string>
+    <string name="file_location_no_files">Android sistem koruması nedeniyle klasör içeriği listelenemiyor; tam yol yukarıda kopyalanabilir.</string>
+    <string name="action_open_file_manager">Dosya Yöneticisini Aç</string>
+    <string name="action_close">Kapat</string>
 
     <!-- System Screen -->
     <string name="system_screen_title">Sistem Donanımı ve Ayarlar</string>
@@ -106,4 +121,6 @@
     <string name="battery_label">Pil ve Sıcaklık</string>
     <string name="uptime_label">Çalışma Süresi</string>
     <string name="device_model_label">Cihaz / ABI</string>
+    <string name="bg_optimization_label">Arka Plan Çalışması</string>
+    <string name="bg_optimization_value">Kapalı (Yalnızca Ön Plan)</string>
 </resources>

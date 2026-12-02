@@ -10,10 +10,13 @@ import com.example.data.SystemMonitorRepository
 import com.example.data.UserPreferences
 import com.example.model.AppProcessInfo
 import com.example.model.FilterOption
+import com.example.model.PackageFileEntry
 import com.example.model.ProcessState
 import com.example.model.SortOption
 import com.example.model.SystemSnapshot
 import com.example.model.ThemePreference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +25,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class TaskManagerUiState(
     val isLoading: Boolean = true,
@@ -34,6 +38,8 @@ data class TaskManagerUiState(
     val isPaused: Boolean = false,
     val selectedPackageName: String? = null,
     val selectedProcess: AppProcessInfo? = null,
+    val fileLocationProcess: AppProcessInfo? = null,
+    val fileLocationEntries: List<PackageFileEntry> = emptyList(),
     val preferences: UserPreferences = UserPreferences(),
     val snackbarMessage: String? = null,
 )
@@ -46,9 +52,11 @@ class TaskManagerViewModel(application: Application) : AndroidViewModel(applicat
     private val _uiState = MutableStateFlow(TaskManagerUiState())
     val uiState: StateFlow<TaskManagerUiState> = _uiState.asStateFlow()
 
+    private var pollingJob: Job? = null
+    private var isForegroundActive = false
+
     init {
         observePreferences()
-        startPollingLoop()
     }
 
     private fun observePreferences() {
@@ -62,9 +70,22 @@ class TaskManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private fun startPollingLoop() {
-        viewModelScope.launch {
-            while (isActive) {
+    fun setForegroundActive(active: Boolean) {
+        if (isForegroundActive == active) return
+        isForegroundActive = active
+        if (active) {
+            startForegroundPolling()
+        } else {
+            pollingJob?.cancel()
+            pollingJob = null
+            repository.trimCachesForBackground()
+        }
+    }
+
+    private fun startForegroundPolling() {
+        pollingJob?.cancel()
+        pollingJob = viewModelScope.launch {
+            while (isActive && isForegroundActive) {
                 if (!_uiState.value.isPaused) {
                     refreshOnce()
                 }
@@ -72,6 +93,13 @@ class TaskManagerViewModel(application: Application) : AndroidViewModel(applicat
                 delay(interval)
             }
         }
+    }
+
+    override fun onCleared() {
+        pollingJob?.cancel()
+        pollingJob = null
+        repository.trimCachesForBackground()
+        super.onCleared()
     }
 
     fun refreshNow() {
@@ -157,6 +185,43 @@ class TaskManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun openAppDetails(packageName: String) {
         repository.openAppDetailsSettings(packageName)
+    }
+
+    fun openFileLocationInspector(process: AppProcessInfo) {
+        viewModelScope.launch {
+            val entries = withContext(Dispatchers.IO) {
+                repository.listPackageFiles(process.sourceDir)
+            }
+            _uiState.update {
+                it.copy(
+                    fileLocationProcess = process,
+                    fileLocationEntries = entries,
+                )
+            }
+        }
+    }
+
+    fun closeFileLocationInspector() {
+        _uiState.update {
+            it.copy(
+                fileLocationProcess = null,
+                fileLocationEntries = emptyList(),
+            )
+        }
+    }
+
+    fun openSystemFileManager() {
+        val opened = repository.openSystemFileManager()
+        if (!opened) {
+            val app = getApplication<Application>()
+            _uiState.update { it.copy(snackbarMessage = app.getString(R.string.msg_file_manager_unavailable)) }
+        }
+    }
+
+    fun copyToClipboard(label: String, text: String) {
+        repository.copyToClipboard(label, text)
+        val app = getApplication<Application>()
+        _uiState.update { it.copy(snackbarMessage = app.getString(R.string.msg_copied_to_clipboard)) }
     }
 
     fun launchApp(packageName: String) {

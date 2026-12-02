@@ -24,9 +24,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -41,6 +46,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -60,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.example.R
 import com.example.model.AppProcessInfo
+import com.example.model.PackageFileEntry
 import com.example.model.ProcessState
 import com.example.model.StandbyBucket
 import com.example.ui.theme.LocalTelemetryColors
@@ -298,8 +305,10 @@ fun ProcessDetailBottomSheet(
     nowMs: Long,
     onDismiss: () -> Unit,
     onKillBackground: (AppProcessInfo) -> Unit,
+    onOpenFileLocation: (AppProcessInfo) -> Unit,
     onOpenAppInfo: (String) -> Unit,
     onLaunchApp: (String) -> Unit,
+    onCopyText: (String, String) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val telemetryColors = LocalTelemetryColors.current
@@ -338,13 +347,29 @@ fun ProcessDetailBottomSheet(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = process.packageName,
-                        style = TabularMetricSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onCopyText(process.appName, process.packageName) }
+                            .padding(vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = process.packageName,
+                            style = TabularMetricSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = stringResource(R.string.action_copy_desc),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(
@@ -534,77 +559,317 @@ fun ProcessDetailBottomSheet(
                             value = process.versionName,
                         )
                     }
+                    if (process.apkSizeBytes != null && process.apkSizeBytes > 0L) {
+                        KeyValueRow(
+                            label = stringResource(R.string.detail_apk_size),
+                            value = Formatters.formatBytesSmart(process.apkSizeBytes),
+                        )
+                    }
                 }
             }
 
-            // Action Buttons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (!process.isSelfProcess) {
-                    Button(
-                        onClick = { onKillBackground(process) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = telemetryColors.criticalContainer,
-                            contentColor = telemetryColors.criticalAccent,
-                        ),
+            // Primary Actions Row 1: Görevi Sonlandır & Dosya Konumunu Aç
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (!process.isSelfProcess) {
+                        Button(
+                            onClick = { onKillBackground(process) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = telemetryColors.criticalContainer,
+                                contentColor = telemetryColors.criticalAccent,
+                            ),
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("kill_process_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.StopCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_kill_bg),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { onOpenFileLocation(process) },
                         shape = MaterialTheme.shapes.small,
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
-                            .testTag("kill_process_button"),
+                            .testTag("open_file_location_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.StopCircle,
+                            imageVector = Icons.Rounded.FolderOpen,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.action_kill_bg),
+                            text = stringResource(R.string.action_open_file_location),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
 
-                OutlinedButton(
-                    onClick = { onOpenAppInfo(process.packageName) },
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .testTag("app_info_button"),
+                // Secondary Actions Row 2: Zorla Durdur / Sistem & Uygulamayı Aç
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Info,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                    OutlinedButton(
+                        onClick = { onOpenAppInfo(process.packageName) },
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("app_info_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_app_info),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    if (!process.isSelfProcess) {
+                        OutlinedButton(
+                            onClick = { onLaunchApp(process.packageName) },
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("launch_app_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_open_app),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FileLocationDialog(
+    process: AppProcessInfo,
+    entries: List<PackageFileEntry>,
+    onDismiss: () -> Unit,
+    onCopyPath: (String, String) -> Unit,
+    onOpenFileManager: () -> Unit,
+) {
+    val telemetryColors = LocalTelemetryColors.current
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FolderOpen,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = stringResource(R.string.file_location_title),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                process.sourceDir?.let { apkPath ->
+                    PathCard(
+                        label = stringResource(R.string.file_location_apk_path),
+                        path = apkPath,
+                        borderColor = telemetryColors.cardBorder,
+                        onCopy = { onCopyPath(process.appName, apkPath) },
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.action_app_info),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                }
+                process.dataDir?.let { dataPath ->
+                    PathCard(
+                        label = stringResource(R.string.file_location_data_dir),
+                        path = dataPath,
+                        borderColor = telemetryColors.cardBorder,
+                        onCopy = { onCopyPath(process.appName, dataPath) },
+                    )
+                }
+                process.nativeLibDir?.let { libPath ->
+                    PathCard(
+                        label = stringResource(R.string.file_location_native_dir),
+                        path = libPath,
+                        borderColor = telemetryColors.cardBorder,
+                        onCopy = { onCopyPath(process.appName, libPath) },
                     )
                 }
 
-                if (!process.isSelfProcess) {
-                    OutlinedButton(
-                        onClick = { onLaunchApp(process.packageName) },
+                Text(
+                    text = stringResource(R.string.file_location_folder_files),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+
+                if (entries.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.file_location_no_files),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Card(
                         shape = MaterialTheme.shapes.small,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("launch_app_button"),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        ),
+                        border = BorderStroke(1.dp, telemetryColors.gridLine),
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = stringResource(R.string.action_open_app),
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            entries.take(12).forEach { entry ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (entry.isDirectory) {
+                                            Icons.Rounded.Folder
+                                        } else {
+                                            Icons.Rounded.Description
+                                        },
+                                        contentDescription = null,
+                                        tint = if (entry.isDirectory) {
+                                            telemetryColors.warningAccent
+                                        } else {
+                                            telemetryColors.cpuAccent
+                                        },
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = entry.name,
+                                        style = TabularMetricSmall,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (!entry.isDirectory && entry.sizeBytes > 0L) {
+                                        Text(
+                                            text = Formatters.formatBytesSmart(entry.sizeBytes),
+                                            style = TabularMetricSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onOpenFileManager,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("open_system_file_manager_button"),
+            ) {
+                Text(stringResource(R.string.action_open_file_manager))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("close_file_location_button"),
+            ) {
+                Text(stringResource(R.string.action_close))
+            }
+        },
+    )
+}
+
+@Composable
+private fun PathCard(
+    label: String,
+    path: String,
+    borderColor: Color,
+    onCopy: () -> Unit,
+) {
+    Card(
+        shape = MaterialTheme.shapes.small,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        ),
+        border = BorderStroke(1.dp, borderColor),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = path,
+                    style = TabularMetricSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            IconButton(
+                onClick = onCopy,
+                modifier = Modifier.minimumInteractiveComponentSize(),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = stringResource(R.string.action_copy_desc),
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }
