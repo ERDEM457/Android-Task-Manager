@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.graphics.drawable.Drawable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,15 +22,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.StopCircle
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -46,27 +44,26 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
 import com.example.R
 import com.example.model.AppProcessInfo
-import com.example.model.PackageFileEntry
+import com.example.model.BatteryImpactLevel
 import com.example.model.ProcessState
 import com.example.model.StandbyBucket
 import com.example.ui.theme.LocalTelemetryColors
@@ -76,17 +73,24 @@ import com.example.ui.util.Formatters
 
 @Composable
 fun AppIconImage(
-    drawable: Drawable?,
+    packageName: String,
+    getCachedIcon: (String) -> ImageBitmap?,
+    loadIcon: suspend (String) -> ImageBitmap?,
     contentDescription: String,
     size: Dp = 42.dp,
     modifier: Modifier = Modifier,
 ) {
-    val bitmap = remember(drawable) {
-        runCatching { drawable?.toBitmap(width = 96, height = 96)?.asImageBitmap() }.getOrNull()
+    val bitmap by produceState<ImageBitmap?>(
+        initialValue = getCachedIcon(packageName),
+        key1 = packageName,
+    ) {
+        if (value == null) {
+            value = loadIcon(packageName)
+        }
     }
     if (bitmap != null) {
         Image(
-            bitmap = bitmap,
+            bitmap = bitmap!!,
             contentDescription = contentDescription,
             modifier = modifier
                 .size(size)
@@ -113,13 +117,15 @@ fun AppIconImage(
 @Composable
 fun ProcessRowCard(
     process: AppProcessInfo,
-    iconDrawable: Drawable?,
+    getCachedIcon: (String) -> ImageBitmap?,
+    loadIcon: suspend (String) -> ImageBitmap?,
     nowMs: Long,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val telemetryColors = LocalTelemetryColors.current
     val (stateColor, stateContainer) = stateColors(process.state)
+    val (impactColor, impactContainer) = batteryImpactColors(process.batteryImpactLevel)
 
     Card(
         modifier = modifier
@@ -141,7 +147,9 @@ fun ProcessRowCard(
         ) {
             Box(contentAlignment = Alignment.BottomEnd) {
                 AppIconImage(
-                    drawable = iconDrawable,
+                    packageName = process.packageName,
+                    getCachedIcon = getCachedIcon,
+                    loadIcon = loadIcon,
                     contentDescription = process.appName,
                     size = 42.dp,
                 )
@@ -203,27 +211,63 @@ fun ProcessRowCard(
                         )
                     }
 
-                    val secondaryInfo = when {
-                        process.foregroundTimeMs > 0L ->
-                            Formatters.formatDurationMs(process.foregroundTimeMs)
-                        process.lastTimeUsedMs > 0L ->
-                            Formatters.formatRelativeTime(process.lastTimeUsedMs, nowMs)
-                        else -> process.packageName
+                    // Battery Impact Pill
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = impactContainer,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BatteryAlert,
+                                contentDescription = null,
+                                tint = impactColor,
+                                modifier = Modifier.size(10.dp),
+                            )
+                            Text(
+                                text = Formatters.batteryImpactLabel(process.batteryImpactLevel),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = impactColor,
+                            )
+                        }
                     }
-                    Text(
-                        text = secondaryInfo,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+
+                    if (process.totalNetworkBytes > 0L) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NetworkCheck,
+                                contentDescription = null,
+                                tint = telemetryColors.cpuAccent,
+                                modifier = Modifier.size(11.dp),
+                            )
+                            Text(
+                                text = Formatters.formatBytesSmart(process.totalNetworkBytes),
+                                style = TabularMetricSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    } else if (process.foregroundTimeMs > 0L) {
+                        Text(
+                            text = Formatters.formatDurationMs(process.foregroundTimeMs),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
 
-            // Right telemetry column: CPU % and Memory MB
+            // Right telemetry column: CPU %, Memory MB, Network Speed
             Column(
                 horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 if (process.cpuPercent != null) {
                     val cpuColor = when {
@@ -283,13 +327,19 @@ fun ProcessRowCard(
                     }
                 } else {
                     Text(
-                        text = if (process.lastTimeUsedMs > 0L) {
+                        text = if (process.networkSpeedBytesPerSec > 0L) {
+                            Formatters.formatNetworkSpeed(process.networkSpeedBytesPerSec)
+                        } else if (process.lastTimeUsedMs > 0L) {
                             Formatters.formatRelativeTime(process.lastTimeUsedMs, nowMs)
                         } else {
                             "RAM —"
                         },
                         style = TabularMetricSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (process.networkSpeedBytesPerSec > 0L) {
+                            telemetryColors.cpuAccent
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
             }
@@ -301,7 +351,8 @@ fun ProcessRowCard(
 @Composable
 fun ProcessDetailBottomSheet(
     process: AppProcessInfo,
-    iconDrawable: Drawable?,
+    getCachedIcon: (String) -> ImageBitmap?,
+    loadIcon: suspend (String) -> ImageBitmap?,
     nowMs: Long,
     onDismiss: () -> Unit,
     onKillBackground: (AppProcessInfo) -> Unit,
@@ -313,6 +364,7 @@ fun ProcessDetailBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val telemetryColors = LocalTelemetryColors.current
     val (stateColor, stateContainer) = stateColors(process.state)
+    val (impactColor, _) = batteryImpactColors(process.batteryImpactLevel)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -327,7 +379,7 @@ fun ProcessDetailBottomSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // Header
             Row(
@@ -336,7 +388,9 @@ fun ProcessDetailBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 AppIconImage(
-                    drawable = iconDrawable,
+                    packageName = process.packageName,
+                    getCachedIcon = getCachedIcon,
+                    loadIcon = loadIcon,
                     contentDescription = process.appName,
                     size = 54.dp,
                 )
@@ -411,28 +465,56 @@ fun ProcessDetailBottomSheet(
                 }
             }
 
-            // Live CPU & Memory Cards
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                DetailMetricTile(
-                    label = stringResource(R.string.detail_cpu_title),
-                    value = process.cpuPercent?.let { Formatters.formatPercent(it) }
-                        ?: stringResource(R.string.metric_sandbox_protected),
-                    accentColor = telemetryColors.cpuAccent,
-                    modifier = Modifier.weight(1f),
-                )
-                DetailMetricTile(
-                    label = stringResource(R.string.detail_ram_title),
-                    value = process.memoryPssKb?.let { Formatters.formatMemoryKb(it) }
-                        ?: stringResource(R.string.metric_sandbox_protected),
-                    subValue = process.memorySharePercent?.let {
-                        "${Formatters.formatPercent(it)} RAM"
-                    },
-                    accentColor = telemetryColors.ramAccent,
-                    modifier = Modifier.weight(1f),
-                )
+            // 2x2 Grid: CPU, RAM, Network, Battery Impact
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    DetailMetricTile(
+                        label = stringResource(R.string.detail_cpu_title),
+                        value = process.cpuPercent?.let { Formatters.formatPercent(it) }
+                            ?: stringResource(R.string.metric_sandbox_protected),
+                        accentColor = telemetryColors.cpuAccent,
+                        modifier = Modifier.weight(1f),
+                    )
+                    DetailMetricTile(
+                        label = stringResource(R.string.detail_ram_title),
+                        value = process.memoryPssKb?.let { Formatters.formatMemoryKb(it) }
+                            ?: stringResource(R.string.metric_sandbox_protected),
+                        subValue = process.memorySharePercent?.let {
+                            "${Formatters.formatPercent(it)} RAM"
+                        },
+                        accentColor = telemetryColors.ramAccent,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    DetailMetricTile(
+                        label = stringResource(R.string.detail_network_title),
+                        value = Formatters.formatBytesSmart(process.totalNetworkBytes),
+                        subValue = if (process.networkSpeedBytesPerSec > 0L) {
+                            Formatters.formatNetworkSpeed(process.networkSpeedBytesPerSec)
+                        } else null,
+                        accentColor = telemetryColors.cpuAccent,
+                        modifier = Modifier.weight(1f),
+                    )
+                    DetailMetricTile(
+                        label = stringResource(R.string.detail_battery_title),
+                        value = "${Formatters.batteryImpactLabel(process.batteryImpactLevel)} (${process.batteryImpactScore}/100)",
+                        subValue = if (process.isIgnoringBatteryOptimizations) {
+                            stringResource(R.string.battery_opt_unrestricted)
+                        } else {
+                            stringResource(R.string.battery_opt_optimized)
+                        },
+                        accentColor = impactColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
 
             // Memory Breakdown (when OS exposes process PSS)
@@ -493,7 +575,6 @@ fun ProcessDetailBottomSheet(
                     }
                 }
             } else {
-                // Transparent explanation of Android 8+ SELinux sandbox
                 Card(
                     shape = MaterialTheme.shapes.medium,
                     colors = CardDefaults.cardColors(
@@ -521,7 +602,7 @@ fun ProcessDetailBottomSheet(
                 }
             }
 
-            // Activity & Metadata table
+            // Activity, Network & Package Metadata table
             Card(
                 shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(
@@ -535,6 +616,14 @@ fun ProcessDetailBottomSheet(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    KeyValueRow(
+                        label = stringResource(R.string.detail_wifi_rx_tx),
+                        value = "${Formatters.formatBytesSmart(process.wifiRxBytes)} / ${Formatters.formatBytesSmart(process.wifiTxBytes)}",
+                    )
+                    KeyValueRow(
+                        label = stringResource(R.string.detail_mobile_rx_tx),
+                        value = "${Formatters.formatBytesSmart(process.mobileRxBytes)} / ${Formatters.formatBytesSmart(process.mobileTxBytes)}",
+                    )
                     KeyValueRow(
                         label = stringResource(R.string.detail_fg_time),
                         value = Formatters.formatDurationMs(process.foregroundTimeMs),
@@ -568,7 +657,7 @@ fun ProcessDetailBottomSheet(
                 }
             }
 
-            // Primary Actions Row 1: Görevi Sonlandır & Dosya Konumunu Aç
+            // Actions Grid
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -623,7 +712,6 @@ fun ProcessDetailBottomSheet(
                     }
                 }
 
-                // Secondary Actions Row 2: Zorla Durdur / Sistem & Uygulamayı Aç
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -678,204 +766,6 @@ fun ProcessDetailBottomSheet(
 }
 
 @Composable
-fun FileLocationDialog(
-    process: AppProcessInfo,
-    entries: List<PackageFileEntry>,
-    onDismiss: () -> Unit,
-    onCopyPath: (String, String) -> Unit,
-    onOpenFileManager: () -> Unit,
-) {
-    val telemetryColors = LocalTelemetryColors.current
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.FolderOpen,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    text = stringResource(R.string.file_location_title),
-                    style = MaterialTheme.typography.titleLarge,
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                process.sourceDir?.let { apkPath ->
-                    PathCard(
-                        label = stringResource(R.string.file_location_apk_path),
-                        path = apkPath,
-                        borderColor = telemetryColors.cardBorder,
-                        onCopy = { onCopyPath(process.appName, apkPath) },
-                    )
-                }
-                process.dataDir?.let { dataPath ->
-                    PathCard(
-                        label = stringResource(R.string.file_location_data_dir),
-                        path = dataPath,
-                        borderColor = telemetryColors.cardBorder,
-                        onCopy = { onCopyPath(process.appName, dataPath) },
-                    )
-                }
-                process.nativeLibDir?.let { libPath ->
-                    PathCard(
-                        label = stringResource(R.string.file_location_native_dir),
-                        path = libPath,
-                        borderColor = telemetryColors.cardBorder,
-                        onCopy = { onCopyPath(process.appName, libPath) },
-                    )
-                }
-
-                Text(
-                    text = stringResource(R.string.file_location_folder_files),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-
-                if (entries.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.file_location_no_files),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    Card(
-                        shape = MaterialTheme.shapes.small,
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                        ),
-                        border = BorderStroke(1.dp, telemetryColors.gridLine),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            entries.take(12).forEach { entry ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = if (entry.isDirectory) {
-                                            Icons.Rounded.Folder
-                                        } else {
-                                            Icons.Rounded.Description
-                                        },
-                                        contentDescription = null,
-                                        tint = if (entry.isDirectory) {
-                                            telemetryColors.warningAccent
-                                        } else {
-                                            telemetryColors.cpuAccent
-                                        },
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Text(
-                                        text = entry.name,
-                                        style = TabularMetricSmall,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (!entry.isDirectory && entry.sizeBytes > 0L) {
-                                        Text(
-                                            text = Formatters.formatBytesSmart(entry.sizeBytes),
-                                            style = TabularMetricSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onOpenFileManager,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("open_system_file_manager_button"),
-            ) {
-                Text(stringResource(R.string.action_open_file_manager))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("close_file_location_button"),
-            ) {
-                Text(stringResource(R.string.action_close))
-            }
-        },
-    )
-}
-
-@Composable
-private fun PathCard(
-    label: String,
-    path: String,
-    borderColor: Color,
-    onCopy: () -> Unit,
-) {
-    Card(
-        shape = MaterialTheme.shapes.small,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        ),
-        border = BorderStroke(1.dp, borderColor),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = path,
-                    style = TabularMetricSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            IconButton(
-                onClick = onCopy,
-                modifier = Modifier.minimumInteractiveComponentSize(),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ContentCopy,
-                    contentDescription = stringResource(R.string.action_copy_desc),
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun DetailMetricTile(
     label: String,
     value: String,
@@ -895,6 +785,8 @@ private fun DetailMetricTile(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -902,12 +794,15 @@ private fun DetailMetricTile(
                 style = TabularMetricMedium,
                 color = accentColor,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             if (subValue != null) {
                 Text(
                     text = subValue,
                     style = TabularMetricSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -982,5 +877,15 @@ private fun stateColors(state: ProcessState): Pair<Color, Color> {
         ProcessState.CACHED -> MaterialTheme.colorScheme.onSurfaceVariant to MaterialTheme.colorScheme.surfaceVariant
         ProcessState.STANDBY -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f) to
             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+    }
+}
+
+@Composable
+private fun batteryImpactColors(level: BatteryImpactLevel): Pair<Color, Color> {
+    val telemetryColors = LocalTelemetryColors.current
+    return when (level) {
+        BatteryImpactLevel.HIGH -> telemetryColors.criticalAccent to telemetryColors.criticalContainer
+        BatteryImpactLevel.MEDIUM -> telemetryColors.warningAccent to telemetryColors.warningContainer
+        BatteryImpactLevel.LOW -> telemetryColors.ramAccent to telemetryColors.ramContainer
     }
 }

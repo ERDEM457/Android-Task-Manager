@@ -22,10 +22,18 @@ enum class StandbyBucket {
     UNKNOWN,
 }
 
+enum class BatteryImpactLevel {
+    LOW,
+    MEDIUM,
+    HIGH,
+}
+
 enum class SortOption {
+    ACTIVITY,
     CPU,
     MEMORY,
-    ACTIVITY,
+    NETWORK,
+    BATTERY,
     NAME,
 }
 
@@ -73,6 +81,17 @@ data class SystemMemoryMetrics(
     val history: List<Float>,
 )
 
+data class SystemNetworkMetrics(
+    val rxSpeedBytesPerSec: Long,
+    val txSpeedBytesPerSec: Long,
+    val wifiRxBytesToday: Long,
+    val wifiTxBytesToday: Long,
+    val mobileRxBytesToday: Long,
+    val mobileTxBytesToday: Long,
+    val totalBytesToday: Long,
+    val speedHistoryKbps: List<Float>,
+)
+
 data class DeviceHealthMetrics(
     val deviceModel: String,
     val androidVersion: String,
@@ -82,6 +101,10 @@ data class DeviceHealthMetrics(
     val batteryTempCelsius: Float?,
     val isCharging: Boolean,
     val thermalStatusCode: Int,
+    val batteryCurrentMa: Int? = null,
+    val batteryVoltageMv: Int? = null,
+    val batteryPowerWatts: Float? = null,
+    val batteryChargeCounterMah: Int? = null,
 )
 
 data class PackageFileEntry(
@@ -89,6 +112,18 @@ data class PackageFileEntry(
     val path: String,
     val sizeBytes: Long,
     val isDirectory: Boolean,
+    val lastModifiedMs: Long = 0L,
+    val canRead: Boolean = true,
+    val canWrite: Boolean = false,
+    val canExecute: Boolean = false,
+)
+
+data class FilePreviewResult(
+    val fileName: String,
+    val fullPath: String,
+    val sizeBytes: Long,
+    val isBinary: Boolean,
+    val content: String,
 )
 
 data class AppProcessInfo(
@@ -115,6 +150,15 @@ data class AppProcessInfo(
     val dataDir: String? = null,
     val nativeLibDir: String? = null,
     val apkSizeBytes: Long? = null,
+    val wifiRxBytes: Long = 0L,
+    val wifiTxBytes: Long = 0L,
+    val mobileRxBytes: Long = 0L,
+    val mobileTxBytes: Long = 0L,
+    val totalNetworkBytes: Long = 0L,
+    val networkSpeedBytesPerSec: Long = 0L,
+    val isIgnoringBatteryOptimizations: Boolean = false,
+    val batteryImpactScore: Int = 0,
+    val batteryImpactLevel: BatteryImpactLevel = BatteryImpactLevel.LOW,
 )
 
 data class SystemSnapshot(
@@ -122,6 +166,7 @@ data class SystemSnapshot(
     val hasUsageAccess: Boolean,
     val cpu: SystemCpuMetrics,
     val memory: SystemMemoryMetrics,
+    val network: SystemNetworkMetrics,
     val device: DeviceHealthMetrics,
     val processes: List<AppProcessInfo>,
 )

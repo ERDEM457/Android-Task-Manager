@@ -1,8 +1,11 @@
 package com.example.ui.util
 
 import android.os.PowerManager
+import com.example.model.BatteryImpactLevel
 import com.example.model.ProcessState
 import com.example.model.StandbyBucket
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 object Formatters {
@@ -26,11 +29,26 @@ object Formatters {
     }
 
     fun formatBytesSmart(bytes: Long): String {
-        val mb = bytes / (1024.0 * 1024.0)
-        return if (mb >= 1024.0) {
-            String.format(Locale.getDefault(), "%.2f GB", mb / 1024.0)
-        } else {
-            String.format(Locale.getDefault(), "%.0f MB", mb)
+        val abs = bytes.coerceAtLeast(0L)
+        return when {
+            abs >= 1024L * 1024L * 1024L ->
+                String.format(Locale.getDefault(), "%.2f GB", abs / (1024.0 * 1024.0 * 1024.0))
+            abs >= 1024L * 1024L ->
+                String.format(Locale.getDefault(), "%.1f MB", abs / (1024.0 * 1024.0))
+            abs >= 1024L ->
+                String.format(Locale.getDefault(), "%.0f KB", abs / 1024.0)
+            else -> "$abs B"
+        }
+    }
+
+    fun formatNetworkSpeed(bytesPerSec: Long): String {
+        val abs = bytesPerSec.coerceAtLeast(0L)
+        return when {
+            abs >= 1024L * 1024L ->
+                String.format(Locale.getDefault(), "%.1f MB/s", abs / (1024.0 * 1024.0))
+            abs >= 1024L ->
+                String.format(Locale.getDefault(), "%.0f KB/s", abs / 1024.0)
+            else -> "$abs B/s"
         }
     }
 
@@ -62,12 +80,24 @@ object Formatters {
         }
     }
 
+    fun formatDateTime(timestampMs: Long): String {
+        if (timestampMs <= 0L) return "—"
+        val sdf = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
+        return sdf.format(Date(timestampMs))
+    }
+
     fun processStateLabel(state: ProcessState): String = when (state) {
         ProcessState.FOREGROUND -> "Ön Plan"
         ProcessState.FOREGROUND_SERVICE -> "Arka Plan Servisi"
         ProcessState.BACKGROUND -> "Arka Plan"
         ProcessState.CACHED -> "Önbellek"
         ProcessState.STANDBY -> "Beklemede"
+    }
+
+    fun batteryImpactLabel(level: BatteryImpactLevel): String = when (level) {
+        BatteryImpactLevel.HIGH -> "Yüksek"
+        BatteryImpactLevel.MEDIUM -> "Orta"
+        BatteryImpactLevel.LOW -> "Düşük"
     }
 
     fun standbyBucketLabel(bucket: StandbyBucket): String = when (bucket) {

@@ -19,7 +19,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.DeveloperBoard
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -32,6 +34,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,9 +48,12 @@ import com.example.R
 import com.example.model.CoreFrequencyInfo
 import com.example.model.ThemePreference
 import com.example.ui.TaskManagerUiState
+import com.example.ui.components.LiveSparklineCanvas
 import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.TabularMetricSmall
 import com.example.ui.util.Formatters
+import java.util.Locale
+import kotlin.math.abs
 
 @Composable
 fun SystemScreen(
@@ -81,6 +87,126 @@ fun SystemScreen(
             }
 
             if (snapshot != null) {
+                // Network Monitor Section
+                item(key = "network_monitor_card") {
+                    val net = snapshot.network
+                    val peakKbps = remember(net.speedHistoryKbps) {
+                        (net.speedHistoryKbps.maxOrNull() ?: 64f).coerceAtLeast(64f)
+                    }
+                    val topNetApps = remember(snapshot.processes) {
+                        snapshot.processes
+                            .filter { it.totalNetworkBytes > 0L }
+                            .sortedByDescending { it.totalNetworkBytes }
+                            .take(5)
+                    }
+
+                    SectionCard(
+                        title = stringResource(R.string.section_network_monitor),
+                        icon = Icons.Rounded.NetworkCheck,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            LiveSparklineCanvas(
+                                values = net.speedHistoryKbps,
+                                lineColor = telemetryColors.cpuAccent,
+                                gridColor = telemetryColors.gridLine,
+                                maxValue = peakKbps,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp),
+                            )
+
+                            SystemMetricRow(
+                                label = stringResource(R.string.net_live_download),
+                                value = Formatters.formatNetworkSpeed(net.rxSpeedBytesPerSec),
+                            )
+                            SystemMetricRow(
+                                label = stringResource(R.string.net_live_upload),
+                                value = Formatters.formatNetworkSpeed(net.txSpeedBytesPerSec),
+                            )
+                            SystemMetricRow(
+                                label = stringResource(R.string.net_wifi_today),
+                                value = "↓ ${Formatters.formatBytesSmart(net.wifiRxBytesToday)} · ↑ ${Formatters.formatBytesSmart(net.wifiTxBytesToday)}",
+                            )
+                            SystemMetricRow(
+                                label = stringResource(R.string.net_mobile_today),
+                                value = "↓ ${Formatters.formatBytesSmart(net.mobileRxBytesToday)} · ↑ ${Formatters.formatBytesSmart(net.mobileTxBytesToday)}",
+                            )
+
+                            if (topNetApps.isNotEmpty()) {
+                                HorizontalDivider(color = telemetryColors.gridLine)
+                                Text(
+                                    text = stringResource(R.string.net_top_apps_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                topNetApps.forEach { app ->
+                                    SystemMetricRow(
+                                        label = app.appName,
+                                        value = Formatters.formatBytesSmart(app.totalNetworkBytes),
+                                    )
+                                }
+                            } else if (!snapshot.hasUsageAccess) {
+                                Text(
+                                    text = stringResource(R.string.net_permission_note),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Battery & Power Monitor Section
+                item(key = "battery_power_card") {
+                    val dev = snapshot.device
+                    SectionCard(
+                        title = stringResource(R.string.section_battery_monitor),
+                        icon = if (dev.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val batteryText = buildString {
+                                if (dev.batteryPercent >= 0) append("${dev.batteryPercent}%")
+                                if (dev.batteryTempCelsius != null) {
+                                    if (isNotEmpty()) append(" · ")
+                                    append("${dev.batteryTempCelsius}°C")
+                                }
+                                append(if (dev.isCharging) " (Şarj)" else " (Deşarj)")
+                            }
+                            SystemMetricRow(
+                                label = stringResource(R.string.battery_label),
+                                value = batteryText,
+                            )
+                            dev.batteryCurrentMa?.let { ma ->
+                                SystemMetricRow(
+                                    label = stringResource(R.string.battery_current_label),
+                                    value = "${abs(ma)} mA",
+                                )
+                            }
+                            dev.batteryPowerWatts?.let { watts ->
+                                SystemMetricRow(
+                                    label = stringResource(R.string.battery_power_watts_label),
+                                    value = String.format(Locale.getDefault(), "%.2f W", watts),
+                                )
+                            }
+                            dev.batteryVoltageMv?.let { mv ->
+                                SystemMetricRow(
+                                    label = stringResource(R.string.battery_voltage_label),
+                                    value = String.format(Locale.getDefault(), "%.2f V", mv / 1000f),
+                                )
+                            }
+                            dev.batteryChargeCounterMah?.let { mah ->
+                                SystemMetricRow(
+                                    label = stringResource(R.string.battery_charge_counter_label),
+                                    value = "$mah mAh",
+                                )
+                            }
+                            SystemMetricRow(
+                                label = stringResource(R.string.thermal_label),
+                                value = Formatters.thermalStatusLabel(dev.thermalStatusCode),
+                            )
+                        }
+                    }
+                }
+
                 // CPU Core Frequencies Card
                 item(key = "cpu_cores_card") {
                     SectionCard(
@@ -152,12 +278,12 @@ fun SystemScreen(
                     }
                 }
 
-                // Device, Thermal & Battery Card
+                // Device & Background Optimization Card
                 item(key = "device_thermal_card") {
                     val dev = snapshot.device
                     SectionCard(
                         title = stringResource(R.string.section_device_thermal),
-                        icon = if (dev.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+                        icon = Icons.Rounded.Devices,
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SystemMetricRow(
@@ -171,21 +297,6 @@ fun SystemScreen(
                             SystemMetricRow(
                                 label = stringResource(R.string.uptime_label),
                                 value = Formatters.formatDurationMs(dev.uptimeMillis),
-                            )
-                            val batteryText = buildString {
-                                if (dev.batteryPercent >= 0) append("${dev.batteryPercent}%")
-                                if (dev.batteryTempCelsius != null) {
-                                    if (isNotEmpty()) append(" · ")
-                                    append("${dev.batteryTempCelsius}°C")
-                                }
-                            }.ifEmpty { "—" }
-                            SystemMetricRow(
-                                label = stringResource(R.string.battery_label),
-                                value = batteryText,
-                            )
-                            SystemMetricRow(
-                                label = stringResource(R.string.thermal_label),
-                                value = Formatters.thermalStatusLabel(dev.thermalStatusCode),
                             )
                             SystemMetricRow(
                                 label = stringResource(R.string.bg_optimization_label),
@@ -411,7 +522,11 @@ private fun SystemMetricRow(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(end = 12.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
         )
         Text(
             text = value,

@@ -1,10 +1,12 @@
 package com.example.ui
 
 import android.app.Application
-import android.graphics.drawable.Drawable
+import android.os.SystemClock
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.data.FileExplorerRepository
 import com.example.data.PreferencesRepository
 import com.example.data.SystemMonitorRepository
 import com.example.data.UserPreferences
@@ -15,6 +17,8 @@ import com.example.model.ProcessState
 import com.example.model.SortOption
 import com.example.model.SystemSnapshot
 import com.example.model.ThemePreference
+import com.example.ui.screens.FileExplorerMode
+import com.example.ui.screens.FileExplorerUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -26,6 +30,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 data class TaskManagerUiState(
     val isLoading: Boolean = true,
@@ -38,15 +43,17 @@ data class TaskManagerUiState(
     val isPaused: Boolean = false,
     val selectedPackageName: String? = null,
     val selectedProcess: AppProcessInfo? = null,
-    val fileLocationProcess: AppProcessInfo? = null,
-    val fileLocationEntries: List<PackageFileEntry> = emptyList(),
+    val fileExplorer: FileExplorerUiState = FileExplorerUiState(),
     val preferences: UserPreferences = UserPreferences(),
+    val selfAppDataPath: String = "/",
+    val externalStoragePath: String = "/sdcard",
     val snackbarMessage: String? = null,
 )
 
 class TaskManagerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = SystemMonitorRepository(application)
+    private val fileExplorerRepository = FileExplorerRepository(application)
     private val preferencesRepository = PreferencesRepository(application)
 
     private val _uiState = MutableStateFlow(TaskManagerUiState())
@@ -54,17 +61,33 @@ class TaskManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     private var pollingJob: Job? = null
     private var isForegroundActive = false
+    private var lastRefreshElapsedMs = 0L
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val selfPath = fileExplorerRepository.selfAppDataPath()
+            val storagePath = fileExplorerRepository.externalStoragePath()
+            _uiState.update {
+                it.copy(
+                    selfAppDataPath = selfPath,
+                    externalStoragePath = storagePath,
+                )
+            }
+        }
         observePreferences()
     }
 
     private fun observePreferences() {
         viewModelScope.launch {
             preferencesRepository.preferencesFlow.collectLatest { prefs ->
-                _uiState.update { state ->
-                    val updated = state.copy(preferences = prefs)
-                    recomputeProcesses(updated)
+                val current = _uiState.value
+                val computed = withContext(Dispatchers.Default) {
+                    recomputeProcesses(current.copy(preferences = prefs))
+                }
+                _uiState.update { latest ->
+                    recomputeProcesses(latest.copy(preferences = prefs))
+                        .takeIf { latest.snapshot !== computed.snapshot || latest.filterOption != computed.filterOption || latest.sortOption != computed.sortOption || latest.searchQuery != computed.searchQuery }
+                        ?: computed
                 }
             }
         }
@@ -79,6 +102,13 @@ class TaskManagerViewModel(application: Application) : AndroidViewModel(applicat
             pollingJob?.cancel()
             pollingJob = null
             repository.trimCachesForBackground()
+        }
+    }
+
+    fun onResumed() {
+        val elapsed = SystemClock.elapsedRealtime() - lastRefreshElapsedMs
+        if (elapsed > 600L) {
+            refreshNow()
         }
     }
 
@@ -109,17 +139,47 @@ class TaskManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private suspend fun refreshOnce() {
+        lastRefreshElapsedMs = SystemClock.elapsedRealtime()
         val snapshot = runCatching { repository.collectSnapshot() }.getOrNull() ?: return
-        _uiState.update { state ->
-            val updatedSelected = state.selectedPackageName?.let { pkg ->
-                snapshot.processes.firstOrNull { it.packageName == pkg }
-            }
-            val next = state.copy(
-                isLoading = false,
-                snapshot = snapshot,
-                selectedProcess = updatedSelected ?: state.selectedProcess,
-            )
+        val baseState = _uiState.value
+        val updatedSelected = baseState.selectedPackageName?.let { pkg ->
+            snapshot.processes.firstOrNull { it.packageName == pkg }
+        }
+        val next = baseState.copy(
+            isLoading = false,
+            snapshot = snapshot,
+            selectedProcess = updatedSelected ?: baseState.selectedProcess,
+        )
+        val computed = withContext(Dispatchers.Default) {
             recomputeProcesses(next)
+        }
+        _uiState.update { latest ->
+            // Preserve any user input (search/filter/sort/selection) that occurred while collecting
+            if (latest.searchQuery == computed.searchQuery &&
+                latest.filterOption == computed.filterOption &&
+                latest.sortOption == computed.sortOption &&
+                latest.preferences == computed.preferences
+            ) {
+                computed.copy(
+                    selectedPackageName = latest.selectedPackageName,
+                    selectedProcess = latest.selectedPackageName?.let { pkg ->
+                        snapshot.processes.firstOrNull { it.packageName == pkg }
+                    } ?: latest.selectedProcess,
+                    fileExplorer = latest.fileExplorer,
+                    isPaused = latest.isPaused,
+                    snackbarMessage = latest.snackbarMessage,
+                )
+            } else {
+                recomputeProcesses(
+                    latest.copy(
+                        isLoading = false,
+                        snapshot = snapshot,
+                        selectedProcess = latest.selectedPackageName?.let { pkg ->
+                            snapshot.processes.firstOrNull { it.packageName == pkg }
+                        } ?: latest.selectedProcess,
+                    ),
+                )
+            }
         }
     }
 
@@ -187,35 +247,73 @@ class TaskManagerViewModel(application: Application) : AndroidViewModel(applicat
         repository.openAppDetailsSettings(packageName)
     }
 
-    fun openFileLocationInspector(process: AppProcessInfo) {
+    // In-App File Explorer Actions
+    fun selectAppLocationsMode() {
+        _uiState.update { state ->
+            state.copy(
+                fileExplorer = state.fileExplorer.copy(
+                    mode = FileExplorerMode.APP_LOCATIONS,
+                    focusedAppName = null,
+                    searchQuery = "",
+                ),
+            )
+        }
+    }
+
+    fun navigateToDirectory(path: String, focusedAppName: String? = null) {
         viewModelScope.launch {
-            val entries = withContext(Dispatchers.IO) {
-                repository.listPackageFiles(process.sourceDir)
-            }
-            _uiState.update {
-                it.copy(
-                    fileLocationProcess = process,
-                    fileLocationEntries = entries,
+            val knownApps = _uiState.value.snapshot?.processes.orEmpty()
+            val entries = fileExplorerRepository.listDirectory(path, knownApps)
+            _uiState.update { state ->
+                state.copy(
+                    fileExplorer = state.fileExplorer.copy(
+                        mode = FileExplorerMode.DIRECTORY,
+                        currentPath = path,
+                        focusedAppName = focusedAppName,
+                        entries = entries,
+                        searchQuery = "",
+                        previewFile = null,
+                    ),
                 )
             }
         }
     }
 
-    fun closeFileLocationInspector() {
-        _uiState.update {
-            it.copy(
-                fileLocationProcess = null,
-                fileLocationEntries = emptyList(),
-            )
+    fun navigateUpDirectory() {
+        val current = _uiState.value.fileExplorer.currentPath
+        if (current == "/") return
+        val parent = File(current).parentFile?.absolutePath ?: "/"
+        navigateToDirectory(parent, null)
+    }
+
+    fun updateFileSearchQuery(query: String) {
+        _uiState.update { state ->
+            state.copy(fileExplorer = state.fileExplorer.copy(searchQuery = query))
         }
     }
 
-    fun openSystemFileManager() {
-        val opened = repository.openSystemFileManager()
-        if (!opened) {
-            val app = getApplication<Application>()
-            _uiState.update { it.copy(snackbarMessage = app.getString(R.string.msg_file_manager_unavailable)) }
+    fun onFileEntryClicked(entry: PackageFileEntry) {
+        if (entry.isDirectory) {
+            navigateToDirectory(entry.path, _uiState.value.fileExplorer.focusedAppName)
+        } else {
+            viewModelScope.launch {
+                val preview = fileExplorerRepository.previewFile(entry.path)
+                _uiState.update { state ->
+                    state.copy(fileExplorer = state.fileExplorer.copy(previewFile = preview))
+                }
+            }
         }
+    }
+
+    fun dismissFilePreview() {
+        _uiState.update { state ->
+            state.copy(fileExplorer = state.fileExplorer.copy(previewFile = null))
+        }
+    }
+
+    fun resolveAppTargetDirectory(process: AppProcessInfo): String {
+        val apkParent = process.sourceDir?.let { File(it).parentFile?.absolutePath }
+        return apkParent ?: process.dataDir ?: "/"
     }
 
     fun copyToClipboard(label: String, text: String) {
@@ -254,7 +352,11 @@ class TaskManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun getAppIcon(packageName: String): Drawable? = repository.getAppIcon(packageName)
+    fun getCachedAppIcon(packageName: String): ImageBitmap? =
+        repository.getCachedAppIcon(packageName)
+
+    suspend fun loadAppIcon(packageName: String): ImageBitmap? =
+        repository.loadAppIcon(packageName)
 
     private fun recomputeProcesses(state: TaskManagerUiState): TaskManagerUiState {
         val raw = state.snapshot?.processes.orEmpty()
@@ -307,6 +409,18 @@ class TaskManagerViewModel(application: Application) : AndroidViewModel(applicat
                 compareByDescending<AppProcessInfo> { it.memoryPssKb ?: -1 }
                     .thenBy { stateRank(it.state) }
                     .thenByDescending { it.lastTimeUsedMs }
+                    .thenBy { it.appName.lowercase() },
+            )
+            SortOption.NETWORK -> filtered.sortedWith(
+                compareByDescending<AppProcessInfo> { it.totalNetworkBytes }
+                    .thenByDescending { it.networkSpeedBytesPerSec }
+                    .thenBy { stateRank(it.state) }
+                    .thenBy { it.appName.lowercase() },
+            )
+            SortOption.BATTERY -> filtered.sortedWith(
+                compareByDescending<AppProcessInfo> { it.batteryImpactScore }
+                    .thenByDescending { it.foregroundTimeMs + it.fgServiceTimeMs }
+                    .thenBy { stateRank(it.state) }
                     .thenBy { it.appName.lowercase() },
             )
             SortOption.ACTIVITY -> filtered.sortedWith(

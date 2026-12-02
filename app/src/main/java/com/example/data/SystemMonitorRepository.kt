@@ -2,15 +2,21 @@ package com.example.data
 
 import android.app.ActivityManager
 import android.app.AppOpsManager
+import android.app.usage.NetworkStats
+import android.app.usage.NetworkStatsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStats
 import android.app.usage.UsageStatsManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.graphics.drawable.Drawable
+import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.TrafficStats
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -20,7 +26,12 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.system.Os
 import android.system.OsConstants
+import android.util.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import com.example.model.AppProcessInfo
+import com.example.model.BatteryImpactLevel
 import com.example.model.CoreFrequencyInfo
 import com.example.model.CpuSource
 import com.example.model.DeviceHealthMetrics
@@ -28,15 +39,15 @@ import com.example.model.ProcessState
 import com.example.model.StandbyBucket
 import com.example.model.SystemCpuMetrics
 import com.example.model.SystemMemoryMetrics
+import com.example.model.SystemNetworkMetrics
 import com.example.model.SystemSnapshot
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.util.LruCache
-import com.example.model.PackageFileEntry
 import java.util.Calendar
+import kotlin.math.abs
 
 class SystemMonitorRepository(private val context: Context) {
 
@@ -44,19 +55,37 @@ class SystemMonitorRepository(private val context: Context) {
         context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     private val usageStatsManager =
         context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+    private val networkStatsManager =
+        context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
+    private val batteryManager =
+        context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
     private val powerManager =
         context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private val packageManager = context.packageManager
 
-    // Bounded LRU cache to minimize RAM footprint; trimmed on background
+    // Bounded LRU caches to minimize RAM footprint; trimmed on background
     private val appMetaCache = LruCache<String, CachedAppMeta>(META_CACHE_CAPACITY)
+    private val iconCache = LruCache<String, ImageBitmap>(ICON_CACHE_CAPACITY)
+    private val snapshotMutex = Mutex()
     private val cpuHistory = ArrayDeque<Float>(HISTORY_LIMIT)
     private val ramHistory = ArrayDeque<Float>(HISTORY_LIMIT)
+    private val netSpeedHistoryKbps = ArrayDeque<Float>(HISTORY_LIMIT)
 
     private var prevSystemCpuSample: CpuTickSample? = null
     private var prevProcessTicks = mutableMapOf<Int, Long>()
     private var prevSelfCpuTimeMs: Long? = null
     private var prevSampleWallMs: Long = 0L
+
+    private var prevTotalRxBytes: Long = -1L
+    private var prevTotalTxBytes: Long = -1L
+    private var prevUidTotalBytes = mutableMapOf<Int, Long>()
+
+    private var cachedPerUidNetwork: Map<Int, UidNetworkTotals> = emptyMap()
+    private var cachedDeviceWifiRx: Long = 0L
+    private var cachedDeviceWifiTx: Long = 0L
+    private var cachedDeviceMobileRx: Long = 0L
+    private var cachedDeviceMobileTx: Long = 0L
+    private var lastNetworkStatsQueryMs: Long = 0L
 
     private val clkTck: Long = runCatching {
         Os.sysconf(OsConstants._SC_CLK_TCK)
@@ -66,12 +95,21 @@ class SystemMonitorRepository(private val context: Context) {
         val appName: String,
         val versionName: String?,
         val isSystemApp: Boolean,
-        val icon: Drawable?,
+        val uid: Int?,
         val sourceDir: String?,
         val dataDir: String?,
         val nativeLibDir: String?,
         val apkSizeBytes: Long?,
     )
+
+    private data class UidNetworkTotals(
+        val wifiRx: Long = 0L,
+        val wifiTx: Long = 0L,
+        val mobileRx: Long = 0L,
+        val mobileTx: Long = 0L,
+    ) {
+        val total: Long get() = wifiRx + wifiTx + mobileRx + mobileTx
+    }
 
     fun hasUsageStatsPermission(): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
@@ -92,44 +130,68 @@ class SystemMonitorRepository(private val context: Context) {
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    fun getAppIcon(packageName: String): Drawable? {
-        return appMetaCache.get(packageName)?.icon ?: resolveAppMeta(packageName).icon
+    fun getCachedAppIcon(packageName: String): ImageBitmap? {
+        return iconCache.get(packageName)
+    }
+
+    suspend fun loadAppIcon(packageName: String): ImageBitmap? {
+        iconCache.get(packageName)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            iconCache.get(packageName)?.let { return@withContext it }
+            val imageBitmap = runCatching {
+                val drawable = packageManager.getApplicationIcon(packageName)
+                drawable.toBitmap(width = 72, height = 72, config = Bitmap.Config.ARGB_8888)
+                    .asImageBitmap()
+            }.getOrNull()
+            if (imageBitmap != null) {
+                iconCache.put(packageName, imageBitmap)
+            }
+            imageBitmap
+        }
     }
 
     fun trimCachesForBackground() {
         appMetaCache.evictAll()
+        iconCache.evictAll()
         prevProcessTicks.clear()
+        prevUidTotalBytes.clear()
         prevSystemCpuSample = null
         prevSelfCpuTimeMs = null
+        prevTotalRxBytes = -1L
+        prevTotalTxBytes = -1L
         prevSampleWallMs = 0L
     }
 
     suspend fun collectSnapshot(): SystemSnapshot = withContext(Dispatchers.IO) {
-        val nowMs = System.currentTimeMillis()
-        val wallElapsedMs = SystemClock.elapsedRealtime()
-        val deltaWallMs = if (prevSampleWallMs > 0L) wallElapsedMs - prevSampleWallMs else 0L
+        snapshotMutex.withLock {
+            val nowMs = System.currentTimeMillis()
+            val wallElapsedMs = SystemClock.elapsedRealtime()
+            val deltaWallMs = if (prevSampleWallMs > 0L) wallElapsedMs - prevSampleWallMs else 0L
 
-        val hasUsageAccess = hasUsageStatsPermission()
-        val memoryMetrics = collectMemoryMetrics()
-        val cpuMetrics = collectCpuMetrics()
-        val deviceMetrics = collectDeviceMetrics(wallElapsedMs)
-        val processes = collectProcesses(
-            nowMs = nowMs,
-            deltaWallMs = deltaWallMs,
-            totalMemBytes = memoryMetrics.totalBytes,
-            hasUsageAccess = hasUsageAccess,
-        )
+            val hasUsageAccess = hasUsageStatsPermission()
+            val memoryMetrics = collectMemoryMetrics()
+            val cpuMetrics = collectCpuMetrics()
+            val networkMetrics = collectNetworkMetrics(nowMs, deltaWallMs, hasUsageAccess)
+            val deviceMetrics = collectDeviceMetrics(wallElapsedMs)
+            val processes = collectProcesses(
+                nowMs = nowMs,
+                deltaWallMs = deltaWallMs,
+                totalMemBytes = memoryMetrics.totalBytes,
+                hasUsageAccess = hasUsageAccess,
+            )
 
-        prevSampleWallMs = wallElapsedMs
+            prevSampleWallMs = wallElapsedMs
 
-        SystemSnapshot(
-            timestampMs = nowMs,
-            hasUsageAccess = hasUsageAccess,
-            cpu = cpuMetrics,
-            memory = memoryMetrics,
-            device = deviceMetrics,
-            processes = processes,
-        )
+            SystemSnapshot(
+                timestampMs = nowMs,
+                hasUsageAccess = hasUsageAccess,
+                cpu = cpuMetrics,
+                memory = memoryMetrics,
+                network = networkMetrics,
+                device = deviceMetrics,
+                processes = processes,
+            )
+        }
     }
 
     private fun collectMemoryMetrics(): SystemMemoryMetrics {
@@ -203,6 +265,113 @@ class SystemMonitorRepository(private val context: Context) {
         )
     }
 
+    private fun collectNetworkMetrics(
+        nowMs: Long,
+        deltaWallMs: Long,
+        hasUsageAccess: Boolean,
+    ): SystemNetworkMetrics {
+        val totalRx = TrafficStats.getTotalRxBytes()
+        val totalTx = TrafficStats.getTotalTxBytes()
+
+        var rxSpeed = 0L
+        var txSpeed = 0L
+        if (deltaWallMs > 0L && totalRx >= 0L && totalTx >= 0L &&
+            prevTotalRxBytes >= 0L && prevTotalTxBytes >= 0L
+        ) {
+            val deltaSec = (deltaWallMs / 1000.0).coerceAtLeast(0.1)
+            rxSpeed = ((totalRx - prevTotalRxBytes).coerceAtLeast(0L) / deltaSec).toLong()
+            txSpeed = ((totalTx - prevTotalTxBytes).coerceAtLeast(0L) / deltaSec).toLong()
+        }
+        if (totalRx >= 0L) prevTotalRxBytes = totalRx
+        if (totalTx >= 0L) prevTotalTxBytes = totalTx
+
+        val speedKbps = (rxSpeed + txSpeed) / 1024f
+        appendHistory(netSpeedHistoryKbps, speedKbps)
+
+        // Query NetworkStatsManager every ~4 seconds to avoid IPC overhead at 500ms-1s polling
+        if (hasUsageAccess && networkStatsManager != null &&
+            (nowMs - lastNetworkStatsQueryMs >= 4000L || cachedPerUidNetwork.isEmpty())
+        ) {
+            refreshNetworkStatsSummary(nowMs)
+            lastNetworkStatsQueryMs = nowMs
+        }
+
+        val totalToday = cachedDeviceWifiRx + cachedDeviceWifiTx +
+            cachedDeviceMobileRx + cachedDeviceMobileTx
+
+        return SystemNetworkMetrics(
+            rxSpeedBytesPerSec = rxSpeed,
+            txSpeedBytesPerSec = txSpeed,
+            wifiRxBytesToday = cachedDeviceWifiRx,
+            wifiTxBytesToday = cachedDeviceWifiTx,
+            mobileRxBytesToday = cachedDeviceMobileRx,
+            mobileTxBytesToday = cachedDeviceMobileTx,
+            totalBytesToday = totalToday,
+            speedHistoryKbps = netSpeedHistoryKbps.toList(),
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun refreshNetworkStatsSummary(nowMs: Long) {
+        val nsm = networkStatsManager ?: return
+        val startOfDay = startOfDayMillis()
+
+        // Device-wide totals
+        runCatching {
+            val wifiBucket = nsm.querySummaryForDevice(ConnectivityManager.TYPE_WIFI, null, startOfDay, nowMs)
+            cachedDeviceWifiRx = wifiBucket.rxBytes.coerceAtLeast(0L)
+            cachedDeviceWifiTx = wifiBucket.txBytes.coerceAtLeast(0L)
+        }
+        runCatching {
+            val mobileBucket = nsm.querySummaryForDevice(ConnectivityManager.TYPE_MOBILE, null, startOfDay, nowMs)
+            cachedDeviceMobileRx = mobileBucket.rxBytes.coerceAtLeast(0L)
+            cachedDeviceMobileTx = mobileBucket.txBytes.coerceAtLeast(0L)
+        }
+
+        // Per-UID summary
+        val uidTotals = mutableMapOf<Int, UidNetworkTotals>()
+        readNetworkSummaryInto(nsm, ConnectivityManager.TYPE_WIFI, startOfDay, nowMs) { uid, rx, tx ->
+            val prev = uidTotals[uid] ?: UidNetworkTotals()
+            uidTotals[uid] = prev.copy(
+                wifiRx = prev.wifiRx + rx,
+                wifiTx = prev.wifiTx + tx,
+            )
+        }
+        readNetworkSummaryInto(nsm, ConnectivityManager.TYPE_MOBILE, startOfDay, nowMs) { uid, rx, tx ->
+            val prev = uidTotals[uid] ?: UidNetworkTotals()
+            uidTotals[uid] = prev.copy(
+                mobileRx = prev.mobileRx + rx,
+                mobileTx = prev.mobileTx + tx,
+            )
+        }
+        cachedPerUidNetwork = uidTotals
+    }
+
+    private fun readNetworkSummaryInto(
+        nsm: NetworkStatsManager,
+        networkType: Int,
+        startMs: Long,
+        endMs: Long,
+        onBucket: (uid: Int, rx: Long, tx: Long) -> Unit,
+    ) {
+        runCatching {
+            val stats = nsm.querySummary(networkType, null, startMs, endMs)
+            try {
+                val bucket = NetworkStats.Bucket()
+                while (stats.hasNextBucket()) {
+                    stats.getNextBucket(bucket)
+                    val rx = bucket.rxBytes.coerceAtLeast(0L)
+                    val tx = bucket.txBytes.coerceAtLeast(0L)
+                    if (rx > 0L || tx > 0L) {
+                        onBucket(bucket.uid, rx, tx)
+                    }
+                }
+            } finally {
+                stats.close()
+            }
+        }
+    }
+
     private fun readCoreFrequencies(coreCount: Int): List<CoreFrequencyInfo> {
         return (0 until coreCount).map { idx ->
             val basePath = "/sys/devices/system/cpu/cpu$idx/cpufreq"
@@ -239,9 +408,29 @@ class SystemMonitorRepository(private val context: Context) {
         val batteryPct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
         val tempTenths = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
         val tempCelsius = if (tempTenths > 0) tempTenths / 10f else null
+        val voltageMv = batteryIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)?.takeIf { it > 0 }
         val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
+
+        val currentUa = runCatching {
+            batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+        }.getOrNull()?.takeIf { it != Int.MIN_VALUE && it != 0 }
+        val currentMa = currentUa?.let { raw ->
+            // Some kernels return milliamps directly if magnitude < 10_000, most return microamps
+            if (abs(raw) > 10_000) raw / 1000 else raw
+        }
+
+        val chargeCounterUah = runCatching {
+            batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+        }.getOrNull()?.takeIf { it != Int.MIN_VALUE && it > 0 }
+        val chargeCounterMah = chargeCounterUah?.let { it / 1000 }
+
+        val powerWatts = if (currentMa != null && voltageMv != null) {
+            (abs(currentMa).toFloat() * voltageMv.toFloat()) / 1_000_000f
+        } else {
+            null
+        }
 
         val thermalCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             powerManager?.currentThermalStatus ?: -1
@@ -266,6 +455,10 @@ class SystemMonitorRepository(private val context: Context) {
             batteryTempCelsius = tempCelsius,
             isCharging = isCharging,
             thermalStatusCode = thermalCode,
+            batteryCurrentMa = currentMa,
+            batteryVoltageMv = voltageMv,
+            batteryPowerWatts = powerWatts,
+            batteryChargeCounterMah = chargeCounterMah,
         )
     }
 
@@ -357,12 +550,7 @@ class SystemMonitorRepository(private val context: Context) {
 
         val usm = usageStatsManager
         if (hasUsageAccess && usm != null) {
-            val startOfDay = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }.timeInMillis
+            val startOfDay = startOfDayMillis()
 
             val dailyStats = runCatching {
                 usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, startOfDay, nowMs)
@@ -411,11 +599,14 @@ class SystemMonitorRepository(private val context: Context) {
         }
         getLauncherPackages().forEach { candidatePackages.add(it) }
 
-        return candidatePackages.mapNotNull { pkg ->
+        val nextUidTotals = mutableMapOf<Int, Long>()
+
+        val result = candidatePackages.mapNotNull { pkg ->
             val meta = resolveAppMeta(pkg)
             val live = liveByPackage[pkg]
             val stats = usageStatsMap[pkg]
             val evt = eventStateMap[pkg]
+            val uid = live?.uid ?: meta.uid
 
             val lastUsed = maxOf(stats?.lastTimeUsed ?: 0L, evt?.lastEventTimeMs ?: 0L)
             val isRecentBackground = lastUsed > nowMs - 15L * 60_000L
@@ -431,14 +622,15 @@ class SystemMonitorRepository(private val context: Context) {
 
             val standbyBucket = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
                 hasUsageAccess &&
-                usageStatsManager != null &&
+                usm != null &&
                 pkg == context.packageName
             ) {
-                mapStandbyBucket(usageStatsManager.appStandbyBucket)
+                mapStandbyBucket(usm.appStandbyBucket)
             } else {
                 StandbyBucket.UNKNOWN
             }
 
+            val fgTime = stats?.totalTimeInForeground ?: 0L
             val fgServiceTime = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && stats != null) {
                 stats.totalTimeForegroundServiceUsed
             } else {
@@ -449,13 +641,44 @@ class SystemMonitorRepository(private val context: Context) {
                 ((pssKb.toFloat() / totalMemKb.toFloat()) * 100f).coerceIn(0f, 100f)
             }
 
+            // Network stats per UID (NetworkStatsManager + live TrafficStats fallback)
+            val uidNet = uid?.let { cachedPerUidNetwork[it] } ?: UidNetworkTotals()
+            val trafficUidTotal = uid?.let { u ->
+                val rx = TrafficStats.getUidRxBytes(u)
+                val tx = TrafficStats.getUidTxBytes(u)
+                if (rx >= 0L && tx >= 0L) rx + tx else null
+            }
+            val totalNetBytes = maxOf(uidNet.total, trafficUidTotal ?: 0L)
+            var uidSpeed = 0L
+            if (uid != null && totalNetBytes > 0L) {
+                nextUidTotals[uid] = totalNetBytes
+                val prevBytes = prevUidTotalBytes[uid]
+                if (prevBytes != null && deltaWallMs > 0L) {
+                    val deltaSec = (deltaWallMs / 1000.0).coerceAtLeast(0.1)
+                    uidSpeed = ((totalNetBytes - prevBytes).coerceAtLeast(0L) / deltaSec).toLong()
+                }
+            }
+
+            val isIgnoringBatteryOpt = runCatching {
+                powerManager?.isIgnoringBatteryOptimizations(pkg) ?: false
+            }.getOrDefault(false)
+
+            val (impactScore, impactLevel) = computeBatteryImpact(
+                state = state,
+                foregroundTimeMs = fgTime,
+                fgServiceTimeMs = fgServiceTime,
+                cpuPercent = live?.cpuPercent,
+                totalNetworkBytes = totalNetBytes,
+                isIgnoringBatteryOpt = isIgnoringBatteryOpt,
+            )
+
             AppProcessInfo(
                 packageName = pkg,
                 appName = meta.appName,
                 versionName = meta.versionName,
                 isSystemApp = meta.isSystemApp,
                 pid = live?.pid,
-                uid = live?.uid,
+                uid = uid,
                 state = state,
                 cpuPercent = live?.cpuPercent,
                 memoryPssKb = live?.totalPssKb,
@@ -465,7 +688,7 @@ class SystemMonitorRepository(private val context: Context) {
                 privateDirtyKb = live?.privateDirtyKb,
                 memorySharePercent = memoryShare,
                 standbyBucket = standbyBucket,
-                foregroundTimeMs = stats?.totalTimeInForeground ?: 0L,
+                foregroundTimeMs = fgTime,
                 fgServiceTimeMs = fgServiceTime,
                 lastTimeUsedMs = lastUsed,
                 isSelfProcess = live?.isSelf == true || pkg == context.packageName,
@@ -473,8 +696,55 @@ class SystemMonitorRepository(private val context: Context) {
                 dataDir = meta.dataDir,
                 nativeLibDir = meta.nativeLibDir,
                 apkSizeBytes = meta.apkSizeBytes,
+                wifiRxBytes = uidNet.wifiRx,
+                wifiTxBytes = uidNet.wifiTx,
+                mobileRxBytes = uidNet.mobileRx,
+                mobileTxBytes = uidNet.mobileTx,
+                totalNetworkBytes = totalNetBytes,
+                networkSpeedBytesPerSec = uidSpeed,
+                isIgnoringBatteryOptimizations = isIgnoringBatteryOpt,
+                batteryImpactScore = impactScore,
+                batteryImpactLevel = impactLevel,
             )
         }
+
+        prevUidTotalBytes = nextUidTotals
+        return result
+    }
+
+    private fun computeBatteryImpact(
+        state: ProcessState,
+        foregroundTimeMs: Long,
+        fgServiceTimeMs: Long,
+        cpuPercent: Float?,
+        totalNetworkBytes: Long,
+        isIgnoringBatteryOpt: Boolean,
+    ): Pair<Int, BatteryImpactLevel> {
+        var score = 0
+        score += when (state) {
+            ProcessState.FOREGROUND -> 28
+            ProcessState.FOREGROUND_SERVICE -> 24
+            ProcessState.BACKGROUND -> 12
+            ProcessState.CACHED -> 4
+            ProcessState.STANDBY -> 0
+        }
+        // Up to 30 pts for today's foreground + background service runtime (1h = 30 pts)
+        val activeMinutes = ((foregroundTimeMs + fgServiceTimeMs * 1.25) / 60_000.0).toInt()
+        score += activeMinutes.coerceIn(0, 30)
+        // Up to 20 pts for network volume (100 MB = 20 pts)
+        val networkMb = (totalNetworkBytes / (1024.0 * 1024.0)).toInt()
+        score += (networkMb / 5).coerceIn(0, 20)
+        // Up to 15 pts for live CPU
+        score += (cpuPercent?.toInt() ?: 0).coerceIn(0, 15)
+        if (isIgnoringBatteryOpt) score += 7
+
+        val clamped = score.coerceIn(0, 100)
+        val level = when {
+            clamped >= 45 -> BatteryImpactLevel.HIGH
+            clamped >= 18 -> BatteryImpactLevel.MEDIUM
+            else -> BatteryImpactLevel.LOW
+        }
+        return clamped to level
     }
 
     private fun getLauncherPackages(): List<String> {
@@ -507,7 +777,6 @@ class SystemMonitorRepository(private val context: Context) {
                 packageManager.getPackageInfo(packageName, 0)
             }
             val label = packageManager.getApplicationLabel(appInfo).toString()
-            val icon = runCatching { packageManager.getApplicationIcon(appInfo) }.getOrNull()
             val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
                 (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
             val srcDir = appInfo.sourceDir
@@ -518,7 +787,7 @@ class SystemMonitorRepository(private val context: Context) {
                 appName = label,
                 versionName = pkgInfo.versionName,
                 isSystemApp = isSystem,
-                icon = icon,
+                uid = appInfo.uid,
                 sourceDir = srcDir,
                 dataDir = appInfo.dataDir,
                 nativeLibDir = appInfo.nativeLibraryDir,
@@ -529,7 +798,7 @@ class SystemMonitorRepository(private val context: Context) {
                 appName = packageName.substringAfterLast('.').replaceFirstChar { c -> c.uppercase() },
                 versionName = null,
                 isSystemApp = packageName.startsWith("com.android.") || packageName == "android",
-                icon = null,
+                uid = null,
                 sourceDir = null,
                 dataDir = null,
                 nativeLibDir = null,
@@ -594,6 +863,20 @@ class SystemMonitorRepository(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    fun copyToClipboard(label: String, text: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    }
+
+    private fun startOfDayMillis(): Long {
+        return Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
     private fun mapImportanceToState(importance: Int): ProcessState {
         return when {
             importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND -> ProcessState.FOREGROUND
@@ -641,73 +924,9 @@ class SystemMonitorRepository(private val context: Context) {
         var lastEventTimeMs: Long = 0L,
     )
 
-    fun listPackageFiles(sourceDir: String?): List<PackageFileEntry> {
-        if (sourceDir.isNullOrBlank()) return emptyList()
-        return runCatching {
-            val apkFile = File(sourceDir)
-            val parentDir = apkFile.parentFile ?: return emptyList()
-            val children = parentDir.listFiles()
-            if (!children.isNullOrEmpty()) {
-                children.sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() })
-                    .map { child ->
-                        PackageFileEntry(
-                            name = child.name,
-                            path = child.absolutePath,
-                            sizeBytes = if (child.isDirectory) 0L else child.length(),
-                            isDirectory = child.isDirectory,
-                        )
-                    }
-            } else if (apkFile.exists()) {
-                listOf(
-                    PackageFileEntry(
-                        name = apkFile.name,
-                        path = apkFile.absolutePath,
-                        sizeBytes = apkFile.length(),
-                        isDirectory = false,
-                    ),
-                )
-            } else {
-                emptyList()
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    fun openSystemFileManager(): Boolean {
-        val fileManagerPackages = listOf(
-            "com.google.android.documentsui",
-            "com.android.documentsui",
-            "com.sec.android.app.myfiles",
-            "com.mi.android.globalFileexplorer",
-            "com.coloros.filemanager",
-            "com.oneplus.filemanager",
-        )
-        for (pkg in fileManagerPackages) {
-            val intent = packageManager.getLaunchIntentForPackage(pkg)
-            if (intent != null) {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                val started = runCatching {
-                    context.startActivity(intent)
-                    true
-                }.getOrDefault(false)
-                if (started) return true
-            }
-        }
-        return runCatching {
-            val storageIntent = Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(storageIntent)
-            true
-        }.getOrDefault(false)
-    }
-
-    fun copyToClipboard(label: String, text: String) {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
-    }
-
     companion object {
         private const val HISTORY_LIMIT = 30
-        private const val META_CACHE_CAPACITY = 100
+        private const val META_CACHE_CAPACITY = 512
+        private const val ICON_CACHE_CAPACITY = 128
     }
 }

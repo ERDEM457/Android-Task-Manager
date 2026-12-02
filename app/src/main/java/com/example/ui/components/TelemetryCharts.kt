@@ -24,7 +24,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -50,6 +53,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -58,17 +62,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.CpuSource
+import com.example.model.DeviceHealthMetrics
 import com.example.model.SystemCpuMetrics
 import com.example.model.SystemMemoryMetrics
+import com.example.model.SystemNetworkMetrics
 import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.TabularMetricLarge
+import com.example.ui.theme.TabularMetricMedium
 import com.example.ui.theme.TabularMetricSmall
 import com.example.ui.util.Formatters
+import java.util.Locale
+import kotlin.math.abs
 
 @Composable
 fun HeroTelemetryCluster(
     cpu: SystemCpuMetrics,
     memory: SystemMemoryMetrics,
+    network: SystemNetworkMetrics,
+    device: DeviceHealthMetrics,
     modifier: Modifier = Modifier,
 ) {
     val telemetryColors = LocalTelemetryColors.current
@@ -93,19 +104,207 @@ fun HeroTelemetryCluster(
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val isCompactNarrow = maxWidth < 330.dp
-        if (isCompactNarrow) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (isCompactNarrow) {
                 CpuTelemetryCard(cpu = cpu, accentColor = cpuAccent, modifier = Modifier.fillMaxWidth())
                 RamTelemetryCard(memory = memory, accentColor = ramAccent, modifier = Modifier.fillMaxWidth())
+                NetworkCompactCard(network = network, modifier = Modifier.fillMaxWidth())
+                BatteryCompactCard(device = device, modifier = Modifier.fillMaxWidth())
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CpuTelemetryCard(cpu = cpu, accentColor = cpuAccent, modifier = Modifier.weight(1f))
+                    RamTelemetryCard(memory = memory, accentColor = ramAccent, modifier = Modifier.weight(1f))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    NetworkCompactCard(network = network, modifier = Modifier.weight(1f))
+                    BatteryCompactCard(device = device, modifier = Modifier.weight(1f))
+                }
             }
-        } else {
+        }
+    }
+}
+
+@Composable
+private fun NetworkCompactCard(
+    network: SystemNetworkMetrics,
+    modifier: Modifier = Modifier,
+) {
+    val telemetryColors = LocalTelemetryColors.current
+    Card(
+        modifier = modifier.testTag("network_telemetry_card"),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, telemetryColors.cardBorder),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                CpuTelemetryCard(cpu = cpu, accentColor = cpuAccent, modifier = Modifier.weight(1f))
-                RamTelemetryCard(memory = memory, accentColor = ramAccent, modifier = Modifier.weight(1f))
+                Text(
+                    text = stringResource(R.string.network_usage_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    imageVector = Icons.Rounded.NetworkCheck,
+                    contentDescription = null,
+                    tint = telemetryColors.cpuAccent,
+                    modifier = Modifier.size(16.dp),
+                )
             }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.net_download_short,
+                        Formatters.formatNetworkSpeed(network.rxSpeedBytesPerSec),
+                    ),
+                    style = TabularMetricMedium,
+                    color = telemetryColors.ramAccent,
+                    maxLines = 1,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.net_upload_short,
+                        Formatters.formatNetworkSpeed(network.txSpeedBytesPerSec),
+                    ),
+                    style = TabularMetricSmall,
+                    color = telemetryColors.cpuAccent,
+                    maxLines = 1,
+                )
+            }
+
+            Text(
+                text = stringResource(
+                    R.string.net_today_total_format,
+                    Formatters.formatBytesSmart(network.totalBytesToday),
+                ),
+                style = TabularMetricSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BatteryCompactCard(
+    device: DeviceHealthMetrics,
+    modifier: Modifier = Modifier,
+) {
+    val telemetryColors = LocalTelemetryColors.current
+    val accent = when {
+        device.batteryPercent in 0..15 && !device.isCharging -> telemetryColors.criticalAccent
+        device.isCharging -> telemetryColors.ramAccent
+        else -> telemetryColors.warningAccent
+    }
+    val pctText = if (device.batteryPercent >= 0) "${device.batteryPercent}%" else "—"
+    val powerDetail = buildString {
+        if (device.batteryCurrentMa != null) {
+            append("${abs(device.batteryCurrentMa)} mA")
+        }
+        if (device.batteryPowerWatts != null) {
+            if (isNotEmpty()) append(" · ")
+            append(String.format(Locale.getDefault(), "%.1f W", device.batteryPowerWatts))
+        }
+        if (device.batteryTempCelsius != null) {
+            if (isNotEmpty()) append(" · ")
+            append("${device.batteryTempCelsius}°C")
+        }
+    }.ifEmpty {
+        if (device.isCharging) stringResource(R.string.battery_charging_badge)
+        else stringResource(R.string.battery_discharging_badge)
+    }
+
+    Card(
+        modifier = modifier.testTag("battery_telemetry_card"),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, telemetryColors.cardBorder),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.battery_power_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    imageVector = if (device.isCharging) {
+                        Icons.Rounded.BatteryChargingFull
+                    } else {
+                        Icons.Rounded.BatteryStd
+                    },
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = pctText,
+                    style = TabularMetricMedium,
+                    color = accent,
+                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = accent.copy(alpha = 0.14f),
+                ) {
+                    Text(
+                        text = if (device.isCharging) {
+                            stringResource(R.string.battery_charging_badge)
+                        } else {
+                            stringResource(R.string.battery_discharging_badge)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+
+            Text(
+                text = powerDetail,
+                style = TabularMetricSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -294,6 +493,7 @@ fun LiveSparklineCanvas(
     values: List<Float>,
     lineColor: Color,
     gridColor: Color,
+    maxValue: Float = 100f,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
@@ -312,6 +512,7 @@ fun LiveSparklineCanvas(
             )
         }
 
+        val effectiveMax = maxValue.coerceAtLeast(1f)
         val pointsData = if (values.size >= 2) values else listOf(values.firstOrNull() ?: 0f, values.firstOrNull() ?: 0f)
         val stepX = w / (pointsData.size - 1).coerceAtLeast(1)
         val topPadding = 3.dp.toPx()
@@ -322,7 +523,7 @@ fun LiveSparklineCanvas(
 
         var lastPoint = Offset.Zero
         pointsData.forEachIndexed { index, raw ->
-            val clamped = raw.coerceIn(0f, 100f) / 100f
+            val clamped = (raw.coerceIn(0f, effectiveMax) / effectiveMax)
             val x = index * stepX
             val y = topPadding + usableHeight * (1f - clamped)
             if (index == 0) {
@@ -331,7 +532,7 @@ fun LiveSparklineCanvas(
                 fillPath.lineTo(x, y)
             } else {
                 val prevX = (index - 1) * stepX
-                val prevClamped = pointsData[index - 1].coerceIn(0f, 100f) / 100f
+                val prevClamped = (pointsData[index - 1].coerceIn(0f, effectiveMax) / effectiveMax)
                 val prevY = topPadding + usableHeight * (1f - prevClamped)
                 val midX = (prevX + x) / 2f
                 linePath.cubicTo(midX, prevY, midX, y, x, y)
@@ -411,8 +612,9 @@ fun LivePulseBadge(
             Box(
                 modifier = Modifier
                     .size(7.dp)
+                    .graphicsLayer { alpha = if (isPaused) 1f else pulseAlpha }
                     .clip(CircleShape)
-                    .background(dotColor.copy(alpha = if (isPaused) 1f else pulseAlpha)),
+                    .background(dotColor),
             )
             Text(
                 text = if (isPaused) {

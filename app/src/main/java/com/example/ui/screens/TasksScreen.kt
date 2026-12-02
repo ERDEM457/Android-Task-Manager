@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.graphics.drawable.Drawable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -66,7 +66,8 @@ import com.example.ui.theme.TabularMetricSmall
 @Composable
 fun TasksScreen(
     uiState: TaskManagerUiState,
-    getAppIcon: (String) -> Drawable?,
+    getCachedIcon: (String) -> ImageBitmap?,
+    loadIcon: suspend (String) -> ImageBitmap?,
     onTogglePaused: () -> Unit,
     onRefreshNow: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
@@ -150,12 +151,14 @@ fun TasksScreen(
                 }
             }
 
-            // Live CPU & RAM Hero Cards + Sparklines
+            // Live CPU, RAM, Network & Battery Hero Cluster
             if (snapshot != null) {
                 item(key = "hero_telemetry") {
                     HeroTelemetryCluster(
                         cpu = snapshot.cpu,
                         memory = snapshot.memory,
+                        network = snapshot.network,
+                        device = snapshot.device,
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
@@ -313,7 +316,8 @@ fun TasksScreen(
                 ) { process ->
                     ProcessRowCard(
                         process = process,
-                        iconDrawable = getAppIcon(process.packageName),
+                        getCachedIcon = getCachedIcon,
+                        loadIcon = loadIcon,
                         nowMs = nowMs,
                         onClick = { onSelectProcess(process) },
                     )
@@ -381,8 +385,10 @@ private fun filterLabel(option: FilterOption): String = when (option) {
 
 @Composable
 private fun sortLabel(option: SortOption): String = when (option) {
+    SortOption.ACTIVITY -> stringResource(R.string.sort_activity)
     SortOption.CPU -> stringResource(R.string.sort_cpu)
     SortOption.MEMORY -> stringResource(R.string.sort_ram)
-    SortOption.ACTIVITY -> stringResource(R.string.sort_activity)
+    SortOption.NETWORK -> stringResource(R.string.sort_network)
+    SortOption.BATTERY -> stringResource(R.string.sort_battery)
     SortOption.NAME -> stringResource(R.string.sort_name)
 }

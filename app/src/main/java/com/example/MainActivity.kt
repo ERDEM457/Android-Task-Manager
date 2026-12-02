@@ -2,6 +2,7 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -16,8 +17,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeveloperBoard
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -49,14 +52,17 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.model.ThemePreference
+import com.example.ui.TaskManagerUiState
 import com.example.ui.TaskManagerViewModel
-import com.example.ui.components.FileLocationDialog
 import com.example.ui.components.ProcessDetailBottomSheet
+import com.example.ui.screens.FileExplorerMode
+import com.example.ui.screens.FilesScreen
 import com.example.ui.screens.SystemScreen
 import com.example.ui.screens.TasksScreen
 import com.example.ui.theme.TaskManagerTheme
 
 const val ROUTE_TASKS = "tasks"
+const val ROUTE_FILES = "files"
 const val ROUTE_SYSTEM = "system"
 
 private data class NavDestinationItem(
@@ -82,15 +88,20 @@ class MainActivity : ComponentActivity() {
             }
 
             TaskManagerTheme(darkTheme = darkTheme) {
-                TaskManagerApp(viewModel = viewModel)
+                TaskManagerApp(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                )
             }
         }
     }
 }
 
 @Composable
-fun TaskManagerApp(viewModel: TaskManagerViewModel) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+fun TaskManagerApp(
+    uiState: TaskManagerUiState,
+    viewModel: TaskManagerViewModel,
+) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_TASKS
@@ -102,7 +113,7 @@ fun TaskManagerApp(viewModel: TaskManagerViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> viewModel.setForegroundActive(true)
-                Lifecycle.Event.ON_RESUME -> viewModel.refreshNow()
+                Lifecycle.Event.ON_RESUME -> viewModel.onResumed()
                 Lifecycle.Event.ON_STOP -> viewModel.setForegroundActive(false)
                 else -> Unit
             }
@@ -130,6 +141,13 @@ fun TaskManagerApp(viewModel: TaskManagerViewModel) {
                 selectedIcon = Icons.Rounded.Dns,
                 unselectedIcon = Icons.Outlined.Dns,
                 testTag = "nav_tab_tasks",
+            ),
+            NavDestinationItem(
+                route = ROUTE_FILES,
+                labelRes = R.string.nav_files,
+                selectedIcon = Icons.Rounded.FolderOpen,
+                unselectedIcon = Icons.Outlined.FolderOpen,
+                testTag = "nav_tab_files",
             ),
             NavDestinationItem(
                 route = ROUTE_SYSTEM,
@@ -219,7 +237,8 @@ fun TaskManagerApp(viewModel: TaskManagerViewModel) {
                         composable(ROUTE_TASKS) {
                             TasksScreen(
                                 uiState = uiState,
-                                getAppIcon = viewModel::getAppIcon,
+                                getCachedIcon = viewModel::getCachedAppIcon,
+                                loadIcon = viewModel::loadAppIcon,
                                 onTogglePaused = viewModel::togglePaused,
                                 onRefreshNow = viewModel::refreshNow,
                                 onSearchQueryChange = viewModel::updateSearchQuery,
@@ -228,6 +247,29 @@ fun TaskManagerApp(viewModel: TaskManagerViewModel) {
                                 onSelectProcess = viewModel::selectProcess,
                                 onOpenOwnAppDetails = viewModel::openOwnAppDetailsSettings,
                                 onGrantUsageAccess = viewModel::openUsageAccessSettings,
+                            )
+                        }
+                        composable(ROUTE_FILES) {
+                            val canGoUpInDirectory = uiState.fileExplorer.mode == FileExplorerMode.DIRECTORY &&
+                                uiState.fileExplorer.currentPath != "/"
+                            BackHandler(enabled = canGoUpInDirectory) {
+                                viewModel.navigateUpDirectory()
+                            }
+
+                            FilesScreen(
+                                explorerState = uiState.fileExplorer,
+                                apps = uiState.snapshot?.processes.orEmpty(),
+                                selfAppPath = uiState.selfAppDataPath,
+                                storagePath = uiState.externalStoragePath,
+                                getCachedIcon = viewModel::getCachedAppIcon,
+                                loadIcon = viewModel::loadAppIcon,
+                                onSelectAppLocationsMode = viewModel::selectAppLocationsMode,
+                                onNavigateToPath = viewModel::navigateToDirectory,
+                                onNavigateUp = viewModel::navigateUpDirectory,
+                                onSearchQueryChange = viewModel::updateFileSearchQuery,
+                                onEntryClick = viewModel::onFileEntryClicked,
+                                onDismissPreview = viewModel::dismissFilePreview,
+                                onCopyPath = viewModel::copyToClipboard,
                             )
                         }
                         composable(ROUTE_SYSTEM) {
@@ -248,25 +290,20 @@ fun TaskManagerApp(viewModel: TaskManagerViewModel) {
     if (selectedProcess != null) {
         ProcessDetailBottomSheet(
             process = selectedProcess,
-            iconDrawable = viewModel.getAppIcon(selectedProcess.packageName),
+            getCachedIcon = viewModel::getCachedAppIcon,
+            loadIcon = viewModel::loadAppIcon,
             nowMs = uiState.snapshot?.timestampMs ?: System.currentTimeMillis(),
             onDismiss = { viewModel.selectProcess(null) },
             onKillBackground = viewModel::killBackgroundProcess,
-            onOpenFileLocation = viewModel::openFileLocationInspector,
+            onOpenFileLocation = { proc ->
+                val targetDir = viewModel.resolveAppTargetDirectory(proc)
+                viewModel.selectProcess(null)
+                viewModel.navigateToDirectory(targetDir, proc.appName)
+                navigateTo(ROUTE_FILES)
+            },
             onOpenAppInfo = viewModel::openAppDetails,
             onLaunchApp = viewModel::launchApp,
             onCopyText = viewModel::copyToClipboard,
-        )
-    }
-
-    val fileLocationProcess = uiState.fileLocationProcess
-    if (fileLocationProcess != null) {
-        FileLocationDialog(
-            process = fileLocationProcess,
-            entries = uiState.fileLocationEntries,
-            onDismiss = viewModel::closeFileLocationInspector,
-            onCopyPath = viewModel::copyToClipboard,
-            onOpenFileManager = viewModel::openSystemFileManager,
         )
     }
 }

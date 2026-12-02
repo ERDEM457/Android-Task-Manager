@@ -3,6 +3,7 @@
 
     <!-- Navigation -->
     <string name="nav_tasks">Görevler</string>
+    <string name="nav_files">Dosyalar</string>
     <string name="nav_system">Sistem</string>
 
     <!-- Header & Status -->
@@ -14,16 +15,23 @@
     <!-- Telemetry Cards -->
     <string name="cpu_usage_label">İŞLEMCİ (CPU)</string>
     <string name="ram_usage_label">BELLEK (RAM)</string>
+    <string name="network_usage_label">AĞ İZLEYİCİ</string>
+    <string name="battery_power_label">PİL &amp; GÜÇ</string>
     <string name="cpu_cores_format">%d Çekirdek</string>
     <string name="ram_used_total_format">%1$.1f / %2$.1f GB</string>
     <string name="ram_free_format">%.1f GB Boş</string>
     <string name="low_memory_warning">Düşük Bellek Uyarısı</string>
     <string name="source_proc_stat">Çekirdek Ölçümü</string>
     <string name="source_freq_scale">Frekans Yükü</string>
+    <string name="net_download_short">↓ %s</string>
+    <string name="net_upload_short">↑ %s</string>
+    <string name="net_today_total_format">Bugün: %s</string>
+    <string name="battery_charging_badge">Şarj Oluyor</string>
+    <string name="battery_discharging_badge">Deşarj</string>
 
     <!-- Usage Access Banner -->
-    <string name="usage_access_title">Arka Plan Uygulama Erişimi Gerekli</string>
-    <string name="usage_access_desc">Diğer uygulamaların arka plan durumunu, ön plan servislerini ve aktiflik sürelerini gerçek zamanlı görmek için Kullanım Erişimi izni verin.</string>
+    <string name="usage_access_title">Arka Plan &amp; Ağ Erişimi Gerekli</string>
+    <string name="usage_access_desc">Uygulamaların arka plan durumunu, ağ veri kullanımını ve etkinlik sürelerini görmek için Kullanım Erişimi izni verin.</string>
     <string name="usage_access_restricted_hint">Android 13+ cihazlarda APK yüklemelerinde anahtar kilitli görünebilir:\n1. \"Uygulama Bilgisi\"ne dokunun → sağ üst ⋮ menüsünden \"Kısıtlı ayarlara izin ver\"i seçin.\n2. Ardından \"Kullanım Erişimi\"nden Görev İzleyici\'yi açın.</string>
     <string name="usage_access_step1_button">1. Uygulama Bilgisi</string>
     <string name="usage_access_button">2. Kullanım Erişimi</string>
@@ -38,6 +46,8 @@
     <string name="sort_label">Sırala</string>
     <string name="sort_cpu">CPU</string>
     <string name="sort_ram">Bellek</string>
+    <string name="sort_network">Ağ Kullanımı</string>
+    <string name="sort_battery">Pil Etkisi</string>
     <string name="sort_activity">Son Aktivite</string>
     <string name="sort_name">Ad</string>
 
@@ -58,12 +68,22 @@
     <string name="detail_close_desc">Detayları kapat</string>
     <string name="detail_cpu_title">İşlemci Payı</string>
     <string name="detail_ram_title">Bellek (PSS)</string>
+    <string name="detail_network_title">Bugünkü Ağ</string>
+    <string name="detail_battery_title">Pil Etkisi</string>
+    <string name="detail_wifi_rx_tx">Wi-Fi (İndirme / Yükleme)</string>
+    <string name="detail_mobile_rx_tx">Mobil (İndirme / Yükleme)</string>
+    <string name="detail_battery_opt">Pil Optimizasyonu</string>
+    <string name="battery_opt_unrestricted">Kısıtlanmamış</string>
+    <string name="battery_opt_optimized">Optimize Edilmiş</string>
+    <string name="battery_impact_high">Yüksek</string>
+    <string name="battery_impact_medium">Orta</string>
+    <string name="battery_impact_low">Düşük</string>
     <string name="detail_memory_breakdown">Bellek Dağılımı</string>
     <string name="detail_native_pss">Yerel (Native)</string>
     <string name="detail_dalvik_pss">Dalvik / ART</string>
     <string name="detail_other_pss">Diğer</string>
     <string name="detail_private_dirty">Özel Kirli (Private)</string>
-    <string name="detail_sandbox_note">Android 8+ güvenlik yalıtımı (SELinux) nedeniyle diğer uygulamaların doğrudan PID bellek ve çekirdek CPU sayaçları sistem tarafından gizlenir. Durum ve aktivite verileri Android Kullanım İstatistikleri API\'sinden gerçek zamanlı okunur.</string>
+    <string name="detail_sandbox_note">Android 8+ güvenlik yalıtımı (SELinux) nedeniyle diğer uygulamaların doğrudan PID bellek ve çekirdek CPU sayaçları sistem tarafından gizlenir. Durum, ağ trafiği ve pil optimizasyonu verileri Android sistem API\'lerinden gerçek zamanlı okunur.</string>
     <string name="detail_standby_bucket">Bekleme Grubu</string>
     <string name="detail_fg_time">Bugünkü Ön Plan Süresi</string>
     <string name="detail_fgs_time">Arka Plan Servis Süresi</string>
@@ -71,7 +91,7 @@
     <string name="detail_version">Sürüm</string>
     <string name="detail_apk_size">APK Boyutu</string>
     <string name="action_kill_bg">Görevi Sonlandır</string>
-    <string name="action_open_file_location">Dosya Konumunu Aç</string>
+    <string name="action_open_file_location">Dosya Konumuna Git</string>
     <string name="action_app_info">Zorla Durdur / Sistem</string>
     <string name="action_open_app">Uygulamayı Aç</string>
     <string name="action_copy_desc">Kopyala</string>
@@ -79,24 +99,44 @@
     <string name="msg_cannot_kill_self">Bu uygulama kendi sürecini sonlandıramaz.</string>
     <string name="msg_open_failed">Uygulama başlatılamadı.</string>
     <string name="msg_copied_to_clipboard">Panoya kopyalandı.</string>
-    <string name="msg_file_manager_unavailable">Cihazda uyumlu dosya yöneticisi bulunamadı.</string>
 
-    <!-- File Location Dialog -->
-    <string name="file_location_title">Dosya Konumu ve Paket Dizinleri</string>
-    <string name="file_location_apk_path">APK Kurulum Yolu</string>
-    <string name="file_location_data_dir">Uygulama Veri Dizini</string>
-    <string name="file_location_native_dir">Yerel Kütüphane Dizini</string>
-    <string name="file_location_folder_files">Klasör İçeriği</string>
-    <string name="file_location_no_files">Android sistem koruması nedeniyle klasör içeriği listelenemiyor; tam yol yukarıda kopyalanabilir.</string>
-    <string name="action_open_file_manager">Dosya Yöneticisini Aç</string>
+    <!-- In-App File Explorer -->
+    <string name="files_screen_title">Dosya Göstericisi</string>
+    <string name="files_mode_apps">Uygulama Konumları</string>
+    <string name="files_mode_root">Kök (/)</string>
+    <string name="files_mode_system">Sistem (/system)</string>
+    <string name="files_mode_proc">Çekirdek (/proc)</string>
+    <string name="files_mode_storage">Depolama</string>
+    <string name="files_mode_self">Bu Uygulama</string>
+    <string name="files_search_hint">Klasör veya dosya filtrele…</string>
+    <string name="files_up_desc">Üst klasöre çık</string>
+    <string name="files_empty_title">Klasör boş veya erişime kapalı</string>
+    <string name="files_empty_subtitle">Android SELinux yalıtımı bazı sistem dizinlerini listeletmeyebilir; \"Uygulama Konumları\" sekmesinden tüm kurulu uygulamaların tam APK ve veri yollarını doğrudan inceleyebilirsiniz.</string>
+    <string name="files_preview_title">Dosya Önizleme</string>
+    <string name="files_binary_notice">Bu dosya ikili (binary) formatta olduğu için metin önizlemesi gösterilemiyor.</string>
+    <string name="files_open_apk_dir">APK Konumu</string>
+    <string name="files_open_data_dir">Veri Dizini</string>
+    <string name="files_open_lib_dir">Kütüphane</string>
     <string name="action_close">Kapat</string>
 
-    <!-- System Screen -->
-    <string name="system_screen_title">Sistem Donanımı ve Ayarlar</string>
+    <!-- System & Network Screen -->
+    <string name="system_screen_title">Sistem, Ağ ve Pil</string>
+    <string name="section_network_monitor">Ağ İzleyici (Canlı &amp; Günlük)</string>
+    <string name="section_battery_monitor">Pil Tüketimi ve Güç</string>
     <string name="section_cpu_cores">CPU Çekirdek Frekansları</string>
     <string name="section_memory_proc">Bellek Ayrıntıları (/proc/meminfo)</string>
-    <string name="section_device_thermal">Cihaz, Termal ve Pil</string>
+    <string name="section_device_thermal">Cihaz ve Optimizasyon</string>
     <string name="section_sampling_settings">Örnekleme Hızı ve Görünüm</string>
+    <string name="net_live_download">Anlık İndirme Hızı</string>
+    <string name="net_live_upload">Anlık Yükleme Hızı</string>
+    <string name="net_wifi_today">Bugün Wi-Fi</string>
+    <string name="net_mobile_today">Bugün Mobil Veri</string>
+    <string name="net_top_apps_title">En Çok Veri Kullanan Uygulamalar</string>
+    <string name="net_permission_note">Uygulama bazlı ağ verileri için Kullanım Erişimi izni gereklidir.</string>
+    <string name="battery_current_label">Anlık Akım</string>
+    <string name="battery_power_watts_label">Güç Tüketimi</string>
+    <string name="battery_voltage_label">Voltaj</string>
+    <string name="battery_charge_counter_label">Kalan Kapasite</string>
     <string name="sampling_interval_label">Güncelleme Sıklığı</string>
     <string name="interval_fast">0.5 sn</string>
     <string name="interval_normal">1 sn</string>
